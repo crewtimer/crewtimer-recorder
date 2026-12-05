@@ -147,9 +147,11 @@ export const useSignalStats = () => {
     backlogTone,
     // PC arrival time minus camera frame time: the network/pipeline delay when
     // the clocks agree, so it reads as a small positive number.
-    arrivalLag: offset === undefined ? undefined : -offset,
+    // Hidden once video stops: the last frame's time against a running clock
+    // would show a lag that grows without measuring anything.
+    arrivalLag: !connected || offset === undefined ? undefined : -offset,
     offsetAtArrival,
-    clockOff,
+    clockOff: connected && clockOff,
     gapCount: total(gaps),
     errorCount: total(log.filter((e) => eventLevel(e) === 'Error')),
   };

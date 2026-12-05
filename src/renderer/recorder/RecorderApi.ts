@@ -20,6 +20,7 @@ import {
   getSystemLog,
   getWaypointList,
   setFrameGrab,
+  getCameraTimeSample,
   setCameraTimeSample,
   setIsRecording,
   setRecordingPropsPending,
@@ -131,12 +132,22 @@ export const requestVideoFrame = async () => {
     })
     .then((frame) => {
       if (frame.status === 'OK' && frame.data) {
-        setCameraTimeSample({
-          camera: networkCamera,
-          protocol,
-          cameraTime: frame.tsMilli,
-          systemTime: Date.now(),
-        });
+        // The recorder keeps returning its last frame after video stops; only a
+        // new frame gives a fresh sample, or the old frame's time against the
+        // running clock would grow into a false camera-time mismatch.
+        const prev = getCameraTimeSample();
+        if (
+          prev?.camera !== networkCamera ||
+          prev?.protocol !== protocol ||
+          prev?.cameraTime !== frame.tsMilli
+        ) {
+          setCameraTimeSample({
+            camera: networkCamera,
+            protocol,
+            cameraTime: frame.tsMilli,
+            systemTime: Date.now(),
+          });
+        }
         setFrameGrab(frame);
       }
       // else {
