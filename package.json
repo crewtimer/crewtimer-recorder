@@ -207,6 +207,7 @@
   },
   "build": {
     "productName": "CrewTimer Video Recorder",
+    "afterPack": ".erb/scripts/unique-macho-uuid.js",
     "appId": "net.entazza.CrewTimerVideoRecorder",
     "asar": true,
     "asarUnpack": "**\\*.{node,dll,dylib}",
