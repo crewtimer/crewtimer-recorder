@@ -1,5 +1,4 @@
 #include "VideoRecorder.hpp"
-#include "TimingConstants.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -10,8 +9,7 @@ int main(int argc, char **argv)
 {
   assert(argc == 2);
   auto recorder = createFfmpegRecorder();
-  const uint64_t start = 17348931041234560ULL -
-                         TimingConstants::GlobalTimestampCorrection100ns;
+  const uint64_t start = 17348931041124560ULL;
   for (const auto &name : {"ndi", "srt"})
   {
     assert(recorder->openVideoStream(argv[1], name, 64, 64, 59.94f, start).empty());

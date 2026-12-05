@@ -89,7 +89,8 @@ public:
    */
   FrameProcessor(const std::string directory, const std::string prefix,
                  std::shared_ptr<VideoRecorder> videoRecorder, int durationSecs,
-                 FRectangle cropArea, Guide guide, bool overlap = false);
+                 FRectangle cropArea, Guide guide, bool overlap = false,
+                 int64_t timestampCorrection100ns = 0);
 
   void addFrame(FramePtr frame);
 
@@ -148,6 +149,9 @@ private:
   // Split files keep the encoder open and overlap; the recorder reports each finished
   // file, and its sidecar is written then.
   const bool overlap;
+  // Added to each frame timestamp (100 ns units); negative for latency the camera's
+  // timestamps leave out.
+  const int64_t timestampCorrection100ns;
   uint64_t durationSecs;
   uint64_t nextStartTime = 0;
   // Guards the split request and the open file's owned window, which split requests

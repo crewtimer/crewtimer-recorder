@@ -74,6 +74,7 @@ import {
   cameraFeatures,
   focusDistanceRange,
   viscaCameraId,
+  viscaModelFromVersion,
 } from './CameraFeatures';
 
 /** The subject distance for Distance focus; a value outside the range is shown but not used. */
@@ -426,10 +427,8 @@ const identifyCamera = async (endpoint: string) => {
   // The reply belongs to whichever camera is selected now.
   if (viscaEndpoint(getViscaIP(), getViscaPort()) !== endpoint) return false;
   if (!version.data) return false;
-  if (version.data[1] !== 0x50) return true;
-  const model = Array.from(version.data.slice(2, 6), (b) =>
-    b.toString(16).padStart(2, '0'),
-  ).join('');
+  const model = viscaModelFromVersion(version.data);
+  if (model === undefined) return true;
   const stored = getCameraModel();
   if (model !== stored) {
     // Lens data learned before models were stored is assumed to be from this camera.

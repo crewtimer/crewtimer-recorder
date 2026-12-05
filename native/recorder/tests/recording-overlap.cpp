@@ -27,6 +27,7 @@ extern "C" {
 
 static const int W = 640, H = 360, GOP = 12;
 static const uint64_t FRAME100NS = 166667; // 60 fps
+static const int64_t Correction100ns = -93000; // the AIDA UHD-NDI3-X30 correction
 static int failures = 0;
 #define CHECK(cond, msg)                                                   \
   do                                                                       \
@@ -285,12 +286,12 @@ static void testFrameProcessor(const std::string &dir, bool software, bool overl
                                const std::vector<size_t> &requestAt, const std::vector<int> &liveStarts)
 {
   const uint64_t start = 17672256005000000ULL;
-  // FrameProcessor applies the global capture-time correction before recording.
-  std::vector<uint64_t> recorded = captureTimes(start - TimingConstants::GlobalTimestampCorrection100ns, 840);
+  // FrameProcessor applies the camera's capture-time correction before recording.
+  std::vector<uint64_t> recorded = captureTimes(start + Correction100ns, 840);
   auto recorder = createFfmpegRecorder(80, software, overlap);
   {
     FrameProcessor processor(dir, "OV_", recorder, sliceSecs, FrameProcessor::FRectangle(0, 0, 1, 1),
-                             FrameProcessor::Guide(), overlap);
+                             FrameProcessor::Guide(), overlap, Correction100ns);
     for (size_t i = 0; i < recorded.size(); ++i)
     {
       if (std::find(requestAt.begin(), requestAt.end(), i) != requestAt.end())
@@ -300,7 +301,7 @@ static void testFrameProcessor(const std::string &dir, bool software, bool overl
       }
       while (processor.getStatus().frameBacklog > 30)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      processor.addFrame(makeFrame(int(i), recorded[i] + TimingConstants::GlobalTimestampCorrection100ns));
+      processor.addFrame(makeFrame(int(i), recorded[i] - Correction100ns));
     }
     waitForBacklog(processor);
     CHECK(processor.getStatus().error.empty(), "frame processor error: " << processor.getStatus().error);
@@ -322,11 +323,11 @@ static void testFrameProcessor(const std::string &dir, bool software, bool overl
 static void testCrossings(const std::string &dir, bool software)
 {
   const uint64_t start = 17672256005000000ULL;
-  std::vector<uint64_t> recorded = captureTimes(start - TimingConstants::GlobalTimestampCorrection100ns, 840);
+  std::vector<uint64_t> recorded = captureTimes(start + Correction100ns, 840);
   auto recorder = createFfmpegRecorder(80, software, true);
   {
     FrameProcessor processor(dir, "OV_", recorder, 60, FrameProcessor::FRectangle(0, 0, 1, 1),
-                             FrameProcessor::Guide(), true);
+                             FrameProcessor::Guide(), true, Correction100ns);
     for (size_t i = 0; i < recorded.size(); ++i)
     {
       const bool splits = i == 240 || i == 480 || i == 570;
@@ -343,7 +344,7 @@ static void testCrossings(const std::string &dir, bool software)
         CHECK(!processor.splitAt(recorded[500]), "crossing in a closed file not dropped");
       while (processor.getStatus().frameBacklog > 30)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      processor.addFrame(makeFrame(int(i), recorded[i] + TimingConstants::GlobalTimestampCorrection100ns));
+      processor.addFrame(makeFrame(int(i), recorded[i] - Correction100ns));
     }
     waitForBacklog(processor);
     CHECK(processor.getStatus().error.empty(), "frame processor error: " << processor.getStatus().error);
@@ -366,11 +367,11 @@ static void testCrossingsAt(const std::string &dir, bool software,
                             const std::vector<int> &liveStarts)
 {
   const uint64_t start = 17672256005000000ULL;
-  std::vector<uint64_t> recorded = captureTimes(start - TimingConstants::GlobalTimestampCorrection100ns, 600);
+  std::vector<uint64_t> recorded = captureTimes(start + Correction100ns, 600);
   auto recorder = createFfmpegRecorder(80, software, true);
   {
     FrameProcessor processor(dir, "OV_", recorder, 60, FrameProcessor::FRectangle(0, 0, 1, 1),
-                             FrameProcessor::Guide(), true);
+                             FrameProcessor::Guide(), true, Correction100ns);
     for (size_t i = 0; i < recorded.size(); ++i)
     {
       for (const auto &crossing : crossings)
@@ -383,7 +384,7 @@ static void testCrossingsAt(const std::string &dir, bool software,
       }
       while (processor.getStatus().frameBacklog > 30)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      processor.addFrame(makeFrame(int(i), recorded[i] + TimingConstants::GlobalTimestampCorrection100ns));
+      processor.addFrame(makeFrame(int(i), recorded[i] - Correction100ns));
     }
     waitForBacklog(processor);
     CHECK(processor.getStatus().error.empty(), "frame processor error: " << processor.getStatus().error);
@@ -478,7 +479,7 @@ static void testHeldFiles(const std::string &dir, bool software)
 static void testBlockedSplit(const std::string &dir, bool software)
 {
   const uint64_t start = 17672256005000000ULL;
-  std::vector<uint64_t> recorded = captureTimes(start - TimingConstants::GlobalTimestampCorrection100ns, 360);
+  std::vector<uint64_t> recorded = captureTimes(start + Correction100ns, 360);
   // The split at frame 240 makes a file named from its first overlap frame, 2 s earlier.
   const std::time_t raw = std::time_t((5000 + recorded[120]) / 10000 / 1000);
   char name[64];
@@ -489,12 +490,12 @@ static void testBlockedSplit(const std::string &dir, bool software)
   auto recorder = createFfmpegRecorder(80, software, true);
   {
     FrameProcessor processor(dir, "OV_", recorder, 4, FrameProcessor::FRectangle(0, 0, 1, 1),
-                             FrameProcessor::Guide(), true);
+                             FrameProcessor::Guide(), true, Correction100ns);
     for (size_t i = 0; i < recorded.size() && processor.getStatus().error.empty(); ++i)
     {
       while (processor.getStatus().frameBacklog > 30 && processor.getStatus().error.empty())
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      processor.addFrame(makeFrame(int(i), recorded[i] + TimingConstants::GlobalTimestampCorrection100ns));
+      processor.addFrame(makeFrame(int(i), recorded[i] - Correction100ns));
     }
     for (int i = 0; i < 400 && processor.getStatus().error.empty(); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(5));

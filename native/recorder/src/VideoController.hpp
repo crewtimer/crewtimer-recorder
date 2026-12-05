@@ -2,7 +2,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <iomanip>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -461,7 +463,8 @@ public:
                     const FrameProcessor::Guide guide,
                     const int rotation,
                     const int recordingQuality = 80,
-                    const bool overlapRecording = true)
+                    const bool overlapRecording = true,
+                    const int64_t timestampCorrection100ns = 0)
   {
     std::lock_guard<std::recursive_mutex> lock(controlMutex);
     this->srcName = srcName;
@@ -527,7 +530,15 @@ public:
     }
 
     auto processor = std::shared_ptr<FrameProcessor>(new FrameProcessor(
-        dir, prefix, videoRecorder, interval, cropArea, guide, overlapRecording));
+        dir, prefix, videoRecorder, interval, cropArea, guide, overlapRecording,
+        timestampCorrection100ns));
+    if (timestampCorrection100ns != 0)
+    {
+      std::ostringstream msg;
+      msg << "Timestamp correction " << std::showpos << std::fixed << std::setprecision(1)
+          << timestampCorrection100ns / 1e4 << " ms.";
+      SystemEventQueue::push("VID", msg.str());
+    }
     {
       std::lock_guard<std::mutex> lock(frameSinkMutex);
       frameProcessor = processor;

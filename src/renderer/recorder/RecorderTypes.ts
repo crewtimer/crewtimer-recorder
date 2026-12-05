@@ -70,6 +70,8 @@ export interface StartRecorderMessage extends RecorderMessage {
     cropArea: Rect;
     guide: { pt1: number; pt2: number };
     rotation: -180 | -90 | 0 | 90;
+    /** Added to each frame timestamp, in 100 ns units. */
+    timestampCorrection100ns: number;
   };
 }
 export interface PreviewRecorderMessage extends RecorderMessage {

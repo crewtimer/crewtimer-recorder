@@ -312,6 +312,24 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
       const bool overlapRecording = !(props.Has("overlapRecording") &&
                                       props.Get("overlapRecording").IsBoolean()) ||
                                     props.Get("overlapRecording").As<Napi::Boolean>().Value();
+      // Added to each frame timestamp, in 100 ns units; none unless given.
+      int64_t timestampCorrection100ns = 0;
+      if (props.Has("timestampCorrection100ns"))
+      {
+        auto value = props.Get("timestampCorrection100ns");
+        const double correction = value.IsNumber()
+                                      ? value.As<Napi::Number>().DoubleValue()
+                                      : NAN;
+        // Up to one second either way.
+        if (!std::isfinite(correction) || correction < -1e7 || correction > 1e7 ||
+            std::floor(correction) != correction)
+        {
+          Napi::TypeError::New(env, "timestampCorrection100ns must be an integer from -10000000 to 10000000")
+              .ThrowAsJavaScriptException();
+          return ret;
+        }
+        timestampCorrection100ns = static_cast<int64_t>(correction);
+      }
       auto folder = props.Get("recordingFolder").As<Napi::String>().Utf8Value();
       auto prefix = getNapiStringField(props, "recordingPrefix", "CT_");
       auto networkCamera =
@@ -335,7 +353,7 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
 
       auto result = videoController->start(networkCamera, protocol, "ffmpeg", folder, prefix,
                                            interval, cropRect, guide, rotation, recordingQuality,
-                                           overlapRecording);
+                                           overlapRecording, timestampCorrection100ns);
       if (!result.empty())
       {
         std::cerr << "Error: " << result << std::endl;

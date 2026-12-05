@@ -33,11 +33,36 @@ import { showErrorDialog } from '../components/ErrorDialog';
 import { ViscaMessage, ViscaMessageProps, ViscaResponse } from './ViscaTypes';
 import { setViscaState } from '../visca/ViscaState';
 import { eventLevel } from '../pages/RecordingLogTable';
+import { sendViscaCommand } from '../visca/ViscaAPI';
+import {
+  cameraFeatures,
+  viscaCameraId,
+  viscaModelFromVersion,
+} from '../visca/CameraFeatures';
+import { snooze } from '../util/Util';
 
-export const startRecording = () => {
+/**
+ * The frame timestamp correction, in 100 ns units, for the camera at the VISCA address, which
+ * CameraMonitor keeps on the selected camera. Asks the camera its model, since a correction
+ * from another camera would shift every recorded time; 0 if it doesn't answer in time.
+ */
+const timestampCorrection100ns = async () => {
+  const version = await Promise.race([
+    sendViscaCommand({ type: 'VERSION_VALUE' }),
+    snooze(2000).then(() => undefined),
+  ]).catch(() => undefined);
+  const model = viscaModelFromVersion(version?.data);
+  const ms = cameraFeatures(viscaCameraId(model)).timestampCorrectionMs ?? 0;
+  return Math.round(ms * 10000);
+};
+
+export const startRecording = async () => {
   setRecordingStartTime(Date.now());
   setRecordingPropsPending(false);
   setIsRecording(true);
+  const timestampCorrection = await timestampCorrection100ns();
+  // Stopped while the camera was asked its model.
+  if (!getIsRecording()) return { status: 'OK' } as HandlerResponse;
   // console.log(`recording props: ${JSON.stringify(getRecordingProps())}`);
   const recordingProps = { ...DefaultRecordingProps, ...getRecordingProps() };
   recordingProps.recordingDuration = Number(recordingProps.recordingDuration);
@@ -53,6 +78,7 @@ export const startRecording = () => {
         ...recordingProps,
         cropArea,
         guide,
+        timestampCorrection100ns: timestampCorrection,
       },
     })
     .catch((e) => {

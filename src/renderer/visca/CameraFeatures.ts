@@ -9,6 +9,8 @@ export interface CameraFeatures {
   focusFromDistance?: (zoom: number, meters: number) => number | null;
   /** Offers Calibrate Zoom, which finds the column the lens zooms around (an AIDA zooms off center). */
   zoomCalibration?: boolean;
+  /** Milliseconds added to each frame timestamp; negative for latency the camera's timestamps leave out. */
+  timestampCorrectionMs?: number;
 }
 
 /**
@@ -19,11 +21,20 @@ export interface CameraFeatures {
 export const viscaCameraId = (model: string | undefined) =>
   model === undefined ? undefined : `visca:${model}`;
 
+/** The vendor and model ID in a VISCA version inquiry reply, or undefined if it isn't one. */
+export const viscaModelFromVersion = (data: Uint8Array | undefined) =>
+  data && data.length >= 6 && data[1] === 0x50
+    ? Array.from(data.slice(2, 6), (b) => b.toString(16).padStart(2, '0')).join(
+        '',
+      )
+    : undefined;
+
 const featuresByCamera: Record<string, CameraFeatures> = {
   // AIDA UHD-NDI3-X30
   'visca:0005011f': {
     focusFromDistance: aidaX30FocusFromDistance,
     zoomCalibration: true,
+    timestampCorrectionMs: -9.9,
   },
 };
 

@@ -40,11 +40,13 @@ FrameProcessor::FrameProcessor(const std::string directory,
                                const std::string prefix,
                                std::shared_ptr<VideoRecorder> videoRecorder,
                                int durationSecs, FRectangle cropArea,
-                               Guide guide, bool overlap)
+                               Guide guide, bool overlap,
+                               int64_t timestampCorrection100ns)
     : directory(directory), prefix(prefix), cropArea(cropArea),
       pxCropArea(Rectangle(0, 0, 0, 0)), guide(guide),
       videoRecorder(videoRecorder),
       overlap(overlap && videoRecorder->supportsSplit()),
+      timestampCorrection100ns(timestampCorrection100ns),
       durationSecs(durationSecs), running(true),
       processThread(&FrameProcessor::processFrames, this)
 {
@@ -378,11 +380,12 @@ void FrameProcessor::processFrames()
 
       lastVideoFrameTime = steady_clock::now();
 
-      // Apply the global capture-time correction once, before deriving file
+      // Apply the camera's capture-time correction once, before deriving file
       // metadata, sidecar timestamps, split boundaries, or encoded output.
-      if (video_frame->timestamp >= TimingConstants::GlobalTimestampCorrection100ns)
+      if (timestampCorrection100ns >= 0 ||
+          video_frame->timestamp >= uint64_t(-timestampCorrection100ns))
       {
-        video_frame->timestamp -= TimingConstants::GlobalTimestampCorrection100ns;
+        video_frame->timestamp += timestampCorrection100ns;
       }
       const auto fps =
           (float)video_frame->frame_rate_N / (float)video_frame->frame_rate_D;
