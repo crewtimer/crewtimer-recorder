@@ -20,7 +20,7 @@ extern "C"
 
 struct SrtReconnectConfig
 {
-  std::string url;                // e.g. "srt://:9000?mode=listener&latency=120"
+  std::string url;                // e.g. "srt://:9000?mode=listener&latency=120000"
   int64_t open_timeout_ms = 5000; // max time to block in open/read before interrupt
   int64_t read_timeout_ms = 5000; // max time to block in av_read_frame before interrupt
   int max_retries = -1;           // -1 = forever; otherwise max attempts per reconnect
@@ -279,7 +279,7 @@ int main() {
     av_log_set_level(AV_LOG_WARNING);
 
     SrtReconnectConfig cfg;
-    cfg.url = "srt://:9000?mode=listener&transtype=live&latency=120&rcvbuf=262144";
+    cfg.url = "srt://:9000?mode=listener&transtype=live&latency=120000&rcvbuf=262144";
     cfg.open_timeout_ms = 8000;
     cfg.read_timeout_ms = 5000;
     cfg.max_retries = -1; // forever

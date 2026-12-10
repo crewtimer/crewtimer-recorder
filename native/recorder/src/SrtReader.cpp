@@ -946,7 +946,8 @@ public:
     const auto ipAddress = camera.address;
     const auto port = 1600;
     SystemEventQueue::push("SRT", "Connecting to " + camera.name);
-    url = "srt://" + ipAddress + ":" + std::to_string(port) + "?mode=caller&transtype=live&latency=120&streamid=r=0";
+    // FFmpeg's srt:// latency is in microseconds (120000 = 120 ms), unlike libsrt's own URIs
+    url = "srt://" + ipAddress + ":" + std::to_string(port) + "?mode=caller&transtype=live&latency=120000&streamid=r=0";
 
     addFrameFunction = cb;
 
