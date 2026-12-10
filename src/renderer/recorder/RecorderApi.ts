@@ -37,30 +37,38 @@ import { sendViscaCommand } from '../visca/ViscaAPI';
 import {
   cameraFeatures,
   viscaCameraId,
+  timestampCorrectionMs,
   viscaModelFromVersion,
 } from '../visca/CameraFeatures';
 import { snooze } from '../util/Util';
 
 /**
- * The frame timestamp correction, in 100 ns units, for the camera at the VISCA address, which
- * CameraMonitor keeps on the selected camera. Asks the camera its model, since a correction
- * from another camera would shift every recorded time; 0 if it doesn't answer in time.
+ * The frame-time settings for the camera at the VISCA address, which CameraMonitor keeps on
+ * the selected camera: the correction for the recording protocol in 100 ns units and whether
+ * to use the NDI timecode.
+ * Asks the camera its model, since settings from another camera would shift every recorded
+ * time; none if it doesn't answer in time.
  */
-const timestampCorrection100ns = async () => {
+const frameTimeSettings = async () => {
   const version = await Promise.race([
     sendViscaCommand({ type: 'VERSION_VALUE' }),
     snooze(2000).then(() => undefined),
   ]).catch(() => undefined);
   const model = viscaModelFromVersion(version?.data);
-  const ms = cameraFeatures(viscaCameraId(model)).timestampCorrectionMs ?? 0;
-  return Math.round(ms * 10000);
+  const features = cameraFeatures(viscaCameraId(model));
+  return {
+    timestampCorrection100ns: Math.round(
+      timestampCorrectionMs(features, getRecordingProps().protocol) * 10000,
+    ),
+    useTimecode: features.useTimecode ?? false,
+  };
 };
 
 export const startRecording = async () => {
   setRecordingStartTime(Date.now());
   setRecordingPropsPending(false);
   setIsRecording(true);
-  const timestampCorrection = await timestampCorrection100ns();
+  const frameTime = await frameTimeSettings();
   // Stopped while the camera was asked its model.
   if (!getIsRecording()) return { status: 'OK' } as HandlerResponse;
   // console.log(`recording props: ${JSON.stringify(getRecordingProps())}`);
@@ -78,7 +86,7 @@ export const startRecording = async () => {
         ...recordingProps,
         cropArea,
         guide,
-        timestampCorrection100ns: timestampCorrection,
+        ...frameTime,
       },
     })
     .catch((e) => {

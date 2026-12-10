@@ -1,4 +1,8 @@
-import { cameraFeatures, viscaCameraId } from './CameraFeatures';
+import {
+  cameraFeatures,
+  timestampCorrectionMs,
+  viscaCameraId,
+} from './CameraFeatures';
 import {
   distanceFromFocus,
   focusFromDistance,
@@ -25,6 +29,23 @@ describe('cameraFeatures', () => {
     );
     expect(
       cameraFeatures(viscaCameraId('00010519')).zoomCalibration,
+    ).toBeUndefined();
+  });
+
+  it('corrects AIDA UHD-NDI3-X30 frame times by protocol', () => {
+    const aida = cameraFeatures(viscaCameraId('0005011f'));
+    expect(timestampCorrectionMs(aida, 'SRT')).toBe(-9.52);
+    expect(timestampCorrectionMs(aida, 'NDI')).toBe(-8.15);
+    expect(timestampCorrectionMs(aida, 'BASLER')).toBe(0);
+    expect(
+      timestampCorrectionMs(cameraFeatures(viscaCameraId('00010519')), 'SRT'),
+    ).toBe(0);
+  });
+
+  it('takes frame times from the timecode on the AIDA UHD-NDI3-X30 only', () => {
+    expect(cameraFeatures(viscaCameraId('0005011f')).useTimecode).toBe(true);
+    expect(
+      cameraFeatures(viscaCameraId('00010519')).useTimecode,
     ).toBeUndefined();
   });
 });

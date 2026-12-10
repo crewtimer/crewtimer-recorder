@@ -24,6 +24,11 @@ frame phase drifts slowly against the PPS, so fitting a straight-line
 error(t) across the rows within --window minutes intersects their bands of
 plausible errors and recovers finer resolution, at the cost of smoothing.
 The 1 ms mode needs this (default 9 min); the Gray mode does not (default 0).
+
+--offset-ms adds a fixed amount to every frame time, to see what a recording
+would measure with a different frame-time correction. --center adds whatever
+more makes the median error zero and prints the total: the change to the
+recording's frame-time correction that would centre it.
 """
 
 from __future__ import annotations
@@ -1060,6 +1065,16 @@ def main() -> int:
                     help="move the LED boxes with the camera image, measured per "
                          "recording against the first one (default on; a cold "
                          "camera's image drifts while it warms up)")
+    ap.add_argument("--offset-ms", type=float, default=0.0, metavar="MS",
+                    help="milliseconds added to every recorded frame time before "
+                         "fitting, to try a frame-time correction without "
+                         "re-recording; the timestamp error moves by the same "
+                         "amount. Applied after --cache, so a cache can be "
+                         "re-fitted with any offset")
+    ap.add_argument("--center", action="store_true",
+                    help="also add whatever offset makes the median timestamp "
+                         "error zero, and print the total offset: the change to "
+                         "the recording's frame-time correction that centres it")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--cache", type=Path, default=None,
                     help="pickle of collected LED samples; reused if present, "
@@ -1131,6 +1146,13 @@ def main() -> int:
     if not rows:
         print("No measurements.", file=sys.stderr)
         return 1
+    if args.offset_ms:
+        # Frame times are relative to the GPS second, and the fit works relative
+        # to each row's frame_ms, so shifting both moves the error by offset_ms.
+        rows = [{**r, "frame_ms": r["frame_ms"] + args.offset_ms,
+                 "fms": r["fms"] + args.offset_ms,
+                 "epoch": r["epoch"] + args.offset_ms / 1000.0} for r in rows]
+        print(f"Added {args.offset_ms:+g} ms to every frame time")
     rows.sort(key=lambda r: r["epoch"])
 
     mode = "ms" if args.ms else "gray"
@@ -1180,6 +1202,20 @@ def main() -> int:
                   + f" {max(d, key=abs):+.3f} ms {run[0]['pattern']}")
         if len(runs) > 10:
             print(f"  ... and {len(runs) - 10} more")
+    if args.center:
+        # Shift frame times after the fit (the LED reading, led, stays put), so
+        # the excursions above are left out of the median.
+        shift = -float(np.median([r["delta"] for r in rows]))
+        for r in rows:
+            for key in ("frame_ms", "delta", "delta_file", "base"):
+                r[key] += shift
+            r["fms"] = r["fms"] + shift
+            r["epoch"] += shift / 1000.0
+            r["cands"] = [c + shift for c in r["cands"]]
+            r["file_cands"] = [c + shift for c in r["file_cands"]]
+        args.offset_ms += shift
+        print(f"Centred: added {shift:+.3f} ms more; total offset "
+              f"{args.offset_ms:+.3f} ms (add this to the correction the recording was made with)")
     add_spread(rows)
     add_smooth(rows, args.smooth)
 
@@ -1213,6 +1249,8 @@ def main() -> int:
          f"timestamp error, fitted from frames ±{window * 30:g} s around each point"
          if per_frame else
          f"timestamp error, fitted from recordings ±{window / 2:g} min around each point")
+    if args.offset_ms:
+        label += f" (frame times {args.offset_ms:+.3f} ms" + (", centred)" if args.center else ")")
     png = args.png or args.csv.with_suffix(".png")
     if args.phases or args.spread:
         views = [(png, args.phases, args.spread)]

@@ -422,6 +422,12 @@ class NdiReader : public VideoReader
           txframe->stride = video_frame.line_stride_in_bytes;
           txframe->timestamp = video_frame.timestamp;
           txframe->receivedTs100ns = now100ns;
+          // timestamp is when the camera handed the frame to NDI, after a variable encode
+          // delay; a camera may also give its capture time as the timecode.
+          if (video_frame.timecode > 0 && video_frame.timecode != NDIlib_send_timecode_synthesize)
+          {
+            txframe->timecode100ns = video_frame.timecode;
+          }
           txframe->data = video_frame.p_data;
           txframe->frame_rate_N = video_frame.frame_rate_N;
           txframe->frame_rate_D = video_frame.frame_rate_D;

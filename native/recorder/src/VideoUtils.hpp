@@ -25,6 +25,8 @@ public:
   uint8_t *data;
   uint64_t timestamp;
   uint64_t receivedTs100ns = 0; // PC UTC clock when the reader received the frame
+  // The source's capture time on its own UTC clock (NDI timecode), or 0 if it gives none
+  uint64_t timecode100ns = 0;
   int frame_rate_N;
   int frame_rate_D;
   PixelFormat pixelFormat;

@@ -90,7 +90,14 @@ public:
   FrameProcessor(const std::string directory, const std::string prefix,
                  std::shared_ptr<VideoRecorder> videoRecorder, int durationSecs,
                  FRectangle cropArea, Guide guide, bool overlap = false,
-                 int64_t timestampCorrection100ns = 0);
+                 int64_t timestampCorrection100ns = 0, bool useTimecode = false);
+
+  /**
+   * @brief The time a frame was captured: its timecode when useTimecode is set and the
+   * timecode lies within a second of its timestamp (so is on the same UTC clock), otherwise
+   * its timestamp.
+   */
+  static uint64_t captureTime(const Frame &frame, bool useTimecode);
 
   void addFrame(FramePtr frame);
 
@@ -152,6 +159,10 @@ private:
   // Added to each frame timestamp (100 ns units); negative for latency the camera's
   // timestamps leave out.
   const int64_t timestampCorrection100ns;
+  // Frame times come from the camera's timecode (its capture time) instead of its
+  // timestamp (when it handed the frame to NDI), while the timecode is usable.
+  const bool useTimecode;
+  bool timecodeInUse = true;
   uint64_t durationSecs;
   uint64_t nextStartTime = 0;
   // Guards the split request and the open file's owned window, which split requests

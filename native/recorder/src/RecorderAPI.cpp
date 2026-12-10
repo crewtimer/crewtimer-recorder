@@ -330,6 +330,9 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
         }
         timestampCorrection100ns = static_cast<int64_t>(correction);
       }
+      // Frame times from the camera's timecode instead of its timestamp; off unless given.
+      const bool useTimecode = props.Has("useTimecode") && props.Get("useTimecode").IsBoolean() &&
+                               props.Get("useTimecode").As<Napi::Boolean>().Value();
       auto folder = props.Get("recordingFolder").As<Napi::String>().Utf8Value();
       auto prefix = getNapiStringField(props, "recordingPrefix", "CT_");
       auto networkCamera =
@@ -353,7 +356,8 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
 
       auto result = videoController->start(networkCamera, protocol, "ffmpeg", folder, prefix,
                                            interval, cropRect, guide, rotation, recordingQuality,
-                                           overlapRecording, timestampCorrection100ns);
+                                           overlapRecording, timestampCorrection100ns,
+                                           useTimecode);
       if (!result.empty())
       {
         std::cerr << "Error: " << result << std::endl;

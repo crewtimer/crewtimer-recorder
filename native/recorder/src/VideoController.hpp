@@ -464,7 +464,8 @@ public:
                     const int rotation,
                     const int recordingQuality = 80,
                     const bool overlapRecording = true,
-                    const int64_t timestampCorrection100ns = 0)
+                    const int64_t timestampCorrection100ns = 0,
+                    const bool useTimecode = false)
   {
     std::lock_guard<std::recursive_mutex> lock(controlMutex);
     this->srcName = srcName;
@@ -529,9 +530,15 @@ public:
       return msg;
     }
 
+    // Only NDI carries a timecode; other readers already give the camera's capture time.
+    const bool timecode = useTimecode && protocol == "NDI";
     auto processor = std::shared_ptr<FrameProcessor>(new FrameProcessor(
         dir, prefix, videoRecorder, interval, cropArea, guide, overlapRecording,
-        timestampCorrection100ns));
+        timestampCorrection100ns, timecode));
+    if (timecode)
+    {
+      SystemEventQueue::push("VID", "Frame times from the camera timecode.");
+    }
     if (timestampCorrection100ns != 0)
     {
       std::ostringstream msg;

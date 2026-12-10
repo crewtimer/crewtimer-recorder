@@ -9,8 +9,17 @@ export interface CameraFeatures {
   focusFromDistance?: (zoom: number, meters: number) => number | null;
   /** Offers Calibrate Zoom, which finds the column the lens zooms around (an AIDA zooms off center). */
   zoomCalibration?: boolean;
-  /** Milliseconds added to each frame timestamp; negative for latency the camera's timestamps leave out. */
-  timestampCorrectionMs?: number;
+  /**
+   * Milliseconds added to each frame time, by protocol (SRT, NDI); negative for latency the
+   * camera's frame times leave out.
+   */
+  timestampCorrectionMs?: Partial<Record<string, number>>;
+  /**
+   * Frame times come from the NDI timecode, the camera's capture time, instead of the NDI
+   * timestamp, when it handed the frame to NDI after a variable encode delay. The recorder
+   * falls back to the timestamp if the timecode is missing or not on the same clock.
+   */
+  useTimecode?: boolean;
 }
 
 /**
@@ -34,9 +43,20 @@ const featuresByCamera: Record<string, CameraFeatures> = {
   'visca:0005011f': {
     focusFromDistance: aidaX30FocusFromDistance,
     zoomCalibration: true,
-    timestampCorrectionMs: -9.9,
+    // The NDI timecode is the capture time: its intervals are 16.667 ms to within 0.001 ms,
+    // where the NDI timestamp averages 20.4 ms later with about 1 ms of jitter (vendor NDI
+    // test tool, V889, 2026-12-10). SRT has no timecode and keeps its PTS.
+    useTimecode: true,
+    // Measured against a GPS PPS LED; NDI with the timecode.
+    timestampCorrectionMs: { SRT: -9.52, NDI: -8.15 },
   },
 };
 
 export const cameraFeatures = (cameraId: string | undefined): CameraFeatures =>
   (cameraId !== undefined && featuresByCamera[cameraId]) || {};
+
+/** The milliseconds to add to each frame time when recording the camera over a protocol. */
+export const timestampCorrectionMs = (
+  features: CameraFeatures,
+  protocol: string,
+) => features.timestampCorrectionMs?.[protocol] ?? 0;

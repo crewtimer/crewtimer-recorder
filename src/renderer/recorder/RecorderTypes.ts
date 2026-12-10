@@ -72,6 +72,8 @@ export interface StartRecorderMessage extends RecorderMessage {
     rotation: -180 | -90 | 0 | 90;
     /** Added to each frame timestamp, in 100 ns units. */
     timestampCorrection100ns: number;
+    /** Frame times from the NDI timecode instead of the NDI timestamp. */
+    useTimecode: boolean;
   };
 }
 export interface PreviewRecorderMessage extends RecorderMessage {

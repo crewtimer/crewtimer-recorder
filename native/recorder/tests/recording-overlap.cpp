@@ -510,6 +510,22 @@ static void testBlockedSplit(const std::string &dir, bool software)
     verify(files, std::vector<uint64_t>(recorded.begin(), recorded.begin() + 240));
 }
 
+// Frame times come from the timecode only when asked and when it is on the timestamp's clock.
+static void testCaptureTime()
+{
+  Frame frame;
+  frame.timestamp = 17968736059938920ULL;
+  frame.timecode100ns = 17968736059665840ULL; // 27.3 ms earlier
+  CHECK(FrameProcessor::captureTime(frame, true) == frame.timecode100ns, "timecode not used");
+  CHECK(FrameProcessor::captureTime(frame, false) == frame.timestamp, "timecode used unasked");
+  frame.timecode100ns = 0;
+  CHECK(FrameProcessor::captureTime(frame, true) == frame.timestamp, "missing timecode used");
+  frame.timecode100ns = 36000000000ULL; // a time-of-day timecode, not UTC since 1970
+  CHECK(FrameProcessor::captureTime(frame, true) == frame.timestamp, "off-clock timecode used");
+  frame.timecode100ns = frame.timestamp + 10000000ULL; // a second out
+  CHECK(FrameProcessor::captureTime(frame, true) == frame.timestamp, "distant timecode used");
+}
+
 static std::string makeDir(const std::string &dir)
 {
   std::system(("mkdir -p '" + dir + "'").c_str());
@@ -521,6 +537,7 @@ int main(int argc, char **argv)
   assert(argc == 2);
   const std::string root = argv[1];
   av_log_set_callback(countErrors);
+  testCaptureTime();
   for (bool software : {false, true})
   {
     const std::string mode = software ? "software" : "hardware";

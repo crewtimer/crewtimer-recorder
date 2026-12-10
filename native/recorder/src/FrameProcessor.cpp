@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -41,12 +42,12 @@ FrameProcessor::FrameProcessor(const std::string directory,
                                std::shared_ptr<VideoRecorder> videoRecorder,
                                int durationSecs, FRectangle cropArea,
                                Guide guide, bool overlap,
-                               int64_t timestampCorrection100ns)
+                               int64_t timestampCorrection100ns, bool useTimecode)
     : directory(directory), prefix(prefix), cropArea(cropArea),
       pxCropArea(Rectangle(0, 0, 0, 0)), guide(guide),
       videoRecorder(videoRecorder),
       overlap(overlap && videoRecorder->supportsSplit()),
-      timestampCorrection100ns(timestampCorrection100ns),
+      timestampCorrection100ns(timestampCorrection100ns), useTimecode(useTimecode),
       durationSecs(durationSecs), running(true),
       processThread(&FrameProcessor::processFrames, this)
 {
@@ -66,6 +67,16 @@ FrameProcessor::FrameProcessor(const std::string directory,
 }
 
 FrameProcessor::~FrameProcessor() { stop(); }
+
+uint64_t FrameProcessor::captureTime(const Frame &frame, bool useTimecode)
+{
+  if (useTimecode && frame.timecode100ns != 0 &&
+      std::llabs(int64_t(frame.timestamp) - int64_t(frame.timecode100ns)) < 10000000)
+  {
+    return frame.timecode100ns;
+  }
+  return frame.timestamp;
+}
 
 void FrameProcessor::stop()
 {
@@ -380,8 +391,21 @@ void FrameProcessor::processFrames()
 
       lastVideoFrameTime = steady_clock::now();
 
-      // Apply the camera's capture-time correction once, before deriving file
-      // metadata, sidecar timestamps, split boundaries, or encoded output.
+      // Take the capture time and apply the camera's correction once, before deriving
+      // file metadata, sidecar timestamps, split boundaries, or encoded output.
+      if (useTimecode)
+      {
+        const auto ts = captureTime(*video_frame, true);
+        const bool usingTimecode = video_frame->timecode100ns != 0 && ts == video_frame->timecode100ns;
+        if (usingTimecode != timecodeInUse)
+        {
+          timecodeInUse = usingTimecode;
+          SystemEventQueue::push("fproc", usingTimecode
+                                              ? "Frame times from the camera timecode again"
+                                              : "Warning: camera timecode unusable; frame times from its NDI timestamp");
+        }
+        video_frame->timestamp = ts;
+      }
       if (timestampCorrection100ns >= 0 ||
           video_frame->timestamp >= uint64_t(-timestampCorrection100ns))
       {

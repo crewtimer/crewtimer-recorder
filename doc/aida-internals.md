@@ -324,6 +324,24 @@ rebuilt kernel. `imx334_33x_aida_run.sh` is unchanged.
   segment start; a large mid-segment clock event forces a new segment rather than
   a continuous correction.
 - **Fixed camera correction (receiver).** For this camera the recorder adds
-  `timestampCorrectionMs` (−9.9 ms, in `src/renderer/visca/CameraFeatures.ts`) to
-  every frame time, on both SRT and NDI. It applies only when the camera answers
-  the VISCA model query at recording start.
+  `timestampCorrectionMs` (in `src/renderer/visca/CameraFeatures.ts`) to every
+  frame time: −9.52 ms on SRT and −8.15 ms on NDI (with the timecode), from GPS PPS
+  LED runs (2026-12-10). It was −9.9 ms on both before. It applies only when the
+  camera answers the VISCA model query at recording start.
+- **NDI frame times from the timecode (receiver).** NDI gives each frame a
+  `timestamp`, when the camera handed it to NDI, and a `timecode`, which on this
+  camera is its capture time (equal to the H.264 PTS) on the same UTC clock. A
+  4-minute capture with the vendor's NDI test tool (V889, 2026-12-10) found:
+
+  | field | interval std dev | interval min–max |
+  |---|---|---|
+  | timecode / PTS | 0.0009 ms | 16.650–16.669 ms |
+  | timestamp | 1.07 ms | 9.6–23.5 ms |
+
+  The timestamp ran 20.4 ms after the timecode on average (never under 20.0 ms,
+  up to 27.3 ms), with no drift between them. Recorded with the timestamp and the
+  −9.9 ms correction, the 2026-12-01 NDI PPS run was +18.05 ms off, against
+  +0.27 ms on SRT. For this camera the recorder now takes NDI frame times from the
+  timecode (`useTimecode` in `CameraFeatures.ts`), falling back to the timestamp
+  when the timecode is missing or more than 1 s from it. NDI then needs its own
+  correction, −8.15 ms, against −9.52 ms on SRT.
