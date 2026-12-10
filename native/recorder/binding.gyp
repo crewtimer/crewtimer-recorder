@@ -60,9 +60,7 @@
       ['OS=="win"', {
         "include_dirs": [
           "./lib-build/ffmpeg-static-win/include",
-          "C:/Program Files/NDI/NDI 5 SDK/Include",
-          "C:/Program Files (x86)/NDI/NDI 5 SDK/Include",
-           "C:/Program Files/NDI/NDI 6 SDK/Include",
+          "C:/Program Files/NDI/NDI 6 SDK/Include",
           "C:/Program Files (x86)/NDI/NDI 6 SDK/Include",
           "./lib-build/opencv-static-win/include",
         ],

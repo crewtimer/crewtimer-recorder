@@ -464,6 +464,7 @@ public:
     ndiScanThread = std::thread(&NdiReader::ndiScanLoop, this);
     auto *version = NDIlib_version();
     std::cout << "NDI SDK Version: " << version << std::endl;
+    SystemEventQueue::push("NDI", std::string("NDI runtime: ") + (version ? version : "unknown"));
   }
   std::string start(const CameraInfo &camera,
                     AddFrameFunction addFrameFunction) override
