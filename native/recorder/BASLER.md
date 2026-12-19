@@ -1,0 +1,114 @@
+# Basler live preview
+
+The Electron recorder uses node-gyp. Basler support is off by default. The native sources in
+src/basler come from nts_basler_recorder. BaslerReader.cpp adapts the camera timestamps and
+converts BGR to planar I420 for the existing CrewTimer preview pipeline.
+
+## Windows development build
+
+Use a checkout with the normal CrewTimer dependencies already installed, the pylon C++ SDK
+and its x64 runtime on PATH. Run from the repository root in PowerShell.
+
+~~~powershell
+$env:GYP_DEFINES = 'enable_basler=1'
+Push-Location native/recorder
+node node_modules/node-gyp/bin/node-gyp.js configure
+node node_modules/node-gyp/bin/node-gyp.js build
+Pop-Location
+$env:PATH = "$PWD\native\recorder\lib;$env:PATH"
+node native/recorder/tests/basler-preview.cjs
+~~~
+
+The test uses a pylon emulator by default. Pass a serial number as the first argument only
+to test a physical camera that is free. Both tests request preview, check JPEG data and
+advancing timestamps, stop, and restart with 90-degree rotation. Neither records video.
+
+After a successful test, close the development app before updating its installed addon.
+
+~~~powershell
+Copy-Item native/recorder/build/Release/crewtimer_video_recorder.node release/app/node_modules/crewtimer_video_recorder/build/Release/
+~~~
+
+The default Windows package does not bundle pylon. For a Basler build, install the matching x64 pylon runtime on the target PC.
+
+Run the app normally and select the Basler model and serial in the camera picker. The
+protocol follows the selected camera. A normal install can replace the local addon.
+Remove enable_basler from GYP_DEFINES and rebuild to return to the standard configuration.
+
+## Windows NVENC strip test
+
+Build the static FFmpeg libraries as described in README.md before linking the addon.
+Check the event log for "Using codec h264_nvenc". Narrow H.264 inputs are padded to
+at least 160 x 64 internally and the SPS crop preserves the visible dimensions.
+The nominal encoder rate may be 120 FPS even when the source timestamps exceed 1000 FPS.
+
+With the app closed, run from the repository root with the recorder DLLs on PATH.
+Replace the serial with a free physical Basler camera. This records short overlapping
+MP4s under native/recorder/build, with PTP off, and checks decoding, dimensions and
+increasing PTS in each file. Omit TEST_INSTALLED_RECORDER to test the local build.
+
+~~~powershell
+$env:TEST_INSTALLED_RECORDER = '1'
+$env:STRIP_TEST_MONO = '1'
+$env:STRIP_TEST_SIZE = '1216x16'  # sensor coordinates before the 90-degree rotation
+node native/recorder/tests/basler-strip.cjs 'YOUR_CAMERA_SERIAL'
+~~~
+
+## Scope
+
+The initial physical profile targets the a2A2448-23gcPRO with a centered 1216 x 900
+BayerRG8 region at 115 FPS, auto exposure, zero gain, PTP off, 1500-byte packets,
+zero inter-packet delay and Performance bandwidth reserve. The reader uses
+OneByOne with 32 buffers. Transport overrides are restored on clean stop.
+The Source tab also offers Max, which requests the camera's highest available rate for the configured region, exposure and link. The SDK may be unable to restore them after a disconnect.
+
+Validate recording timestamps and clock-boundary splitting independently before relying
+on this build for event recording. The preview test does not cover either behavior.
+## Validation mode in Nerd mode
+
+Enable Nerd mode in the menu and toggle Validation mode in the camera sidebar.
+Use a fixed shutter. Validation reads the Basler manual exposure or the connected
+VISCA camera’s nominal shutter in manual and shutter-priority modes. Otherwise
+enter the exposure in microseconds. Automatic shutter changes invalidate the fit.
+The panel looks for an NTS slate and remembers the board choice per camera
+during the session. Select the correct hardware manually if needed.
+
+Use Align LEDs and click the centres of the two end LEDs on the thumbnail.
+For NTS start with the alignment LED beside VALID, then the opposite end.
+For the PPS bar click QA then QH. The amber marker is the first LED. A vertical
+image is displayed sideways with the top at left. Reverse order swaps the ends.
+Geometry is in the rotated, uncropped image. The NTS default corresponds to the
+1216 × 16 test setup. Recheck the overlay after moving the camera or changing ROI.
+
+- NTS uses the 24-LED board, its VALID indicator, binary seconds and 100 µs
+  Gray counts. Minutes come from the timestamp, so the clock must be within
+  30 seconds. Use 1–2000 µs exposure. At 60 FPS, try 1/1000 s
+  (1000 µs) and keep all three steady markers and the far end visible. The
+  offset compares incoming video timestamps with the optical exposure estimate.
+  At 60 FPS, each frame is about 16.7 ms apart but contains its own time code.
+  The measured spread does not establish absolute clock accuracy.
+- The 8-LED PPS bar uses either the 16-state 1 ms sequence or the 80-state
+  250 µs Gray sequence in scripts/pps-led-offset.py. This live estimator fits
+  brightness over the exposure, reporting the phase nearest a whole second.
+  It cannot detect whole-second errors or confirm GNSS lock. Use 1–5000 µs.
+  This is a live estimate, without the Python script's multi-minute smoothing.
+
+Positive offsets mean the incoming timestamp is late relative to exposure start.
+The median and standard deviation cover up to 10 seconds of valid frame fits.
+The chart shows the last 60 seconds. Export full CSV includes all interval
+summaries in memory plus the current partial interval. Clock jumps, stream
+restarts and gaps start new segments with fresh counters. Export before Reset,
+changing geometry, alignment, board or exposure, disabling validation or closing
+the panel. The 95% spread is the 95th percentile of absolute distances from the
+10-second median (at least 20 accepted frames). It measures repeatability,
+including camera jitter. It cannot detect fixed bias. The LED count reports
+timing channels with brightness variation of at least 10 levels over four seconds.
+PTP state is independent of the optical measurement. The sampler counts only
+frames delivered by the reader. Sampler misses are distinct from camera drops.
+No timestamp corrections are applied. The test measures incoming frames, so use
+the offline decoder to verify encoded output and MP4 timing separately.
+
+The desktop and native recorder must be built together. The sampler uses a
+bounded buffer of LED brightness values, ignores the preview refresh rate and
+expires after three seconds without a poll. Run the decoder tests with
+`npx jest --runInBand src/renderer/recorder/SlateDecoder.test.ts`.

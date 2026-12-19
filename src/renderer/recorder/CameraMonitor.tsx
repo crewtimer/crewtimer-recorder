@@ -6,7 +6,7 @@ import { useIsRecording, useRecordingProps } from './RecorderData';
 import { useViscaIP } from '../visca/ViscaState';
 
 export const [useCameraList, setCameraList] = UseDatum<
-  { name: string; address: string }[]
+  { name: string; address: string; basler?: boolean }[]
 >([]);
 
 export const [useInitialCameraSearchComplete, setInitialCameraSearchComplete] =
@@ -66,7 +66,7 @@ export const CameraMonitor = () => {
       (c) => c.name === recordingProps.networkCamera,
     );
     if (camera) {
-      setViscaIP(camera.address);
+      setViscaIP(camera.basler ? '' : camera.address);
     }
   }, [cameraList, recordingProps.networkCamera, setViscaIP]);
 
