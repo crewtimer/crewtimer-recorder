@@ -142,10 +142,12 @@ endif()
 if(ENABLE_BASLER)
     # Add definitions that might be needed by your project
     add_definitions(-DHAVE_BASLER)
-    find_package(pylon 7.3.1 REQUIRED)
+    find_package(pylon CONFIG REQUIRED)
+    set(CMAKE_CXX_STANDARD 20)
     set(BASLER_LIBS pylon::pylon)
     list(APPEND SOURCE_FILES
         src/BaslerReader.cpp
+        src/basler/capture.cpp
     )
 endif()
 

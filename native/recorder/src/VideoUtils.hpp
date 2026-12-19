@@ -11,7 +11,8 @@ public:
   enum FrameType
   {
     VIDEO = 0,
-    SOURCE_DISCONNECTED = 1
+    SOURCE_DISCONNECTED = 1,
+    CLOCK_BOUNDARY = 2
   };
   enum PixelFormat
   {
@@ -24,6 +25,7 @@ public:
   int stride;
   uint8_t *data;
   uint64_t timestamp;
+  bool ptpLocked = false;
   uint64_t receivedTs100ns = 0; // PC UTC clock when the reader received the frame
   // The source's capture time on its own UTC clock (NDI timecode), or 0 if it gives none
   uint64_t timecode100ns = 0;

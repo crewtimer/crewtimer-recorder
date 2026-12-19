@@ -15,6 +15,7 @@
 #include "MulticastReceiver.hpp"
 #include "SystemEventQueue.hpp"
 #include "VideoReader.hpp"
+#include "SlateSampler.hpp"
 #include "VideoRecorder.hpp"
 
 #include "mdns/ndi_mdns.hpp"
@@ -22,6 +23,7 @@
 class VideoController
 {
 public:
+  SlateSampler slate;
   struct StatusInfo
   {
     bool recording = false;
@@ -31,6 +33,11 @@ public:
     // frame arrived; 0 before the first frame.  Together they tell whether the
     // camera is actually delivering video, recording or not.
     bool readerRunning = false;
+    bool reconnecting = false;
+    double previewFps = 0, previewTarget = 0;
+    int previewWidth = 0, previewHeight = 0;
+    std::string ptpStatus, healthSerial;
+    std::vector<CaptureSample> captureSamples;
     std::int64_t lastFrameArrivalMilli = 0;
     FrameProcessor::StatusInfo frameProcessor;
 
@@ -45,6 +52,7 @@ public:
   };
 
 private:
+  std::shared_ptr<CaptureHealth> health = std::make_shared<CaptureHealth>();
   std::string activeProtocol;
   std::string srcName;
   std::string encoder;
@@ -62,13 +70,46 @@ private:
   std::shared_ptr<VideoRecorder> videoRecorder;
   std::shared_ptr<FrameProcessor> frameProcessor;
   std::shared_ptr<VideoReader> videoReader;
+  BaslerControls activeBasler;
   std::shared_ptr<MulticastReceiver> mcastListener;
   StatusInfo statusInfo;
   bool previewRequested = false;
   bool readerRunning = false;
   std::atomic<std::int64_t> lastFrameArrivalMilli{0};
+  std::atomic<bool> baslerDisconnected{false};
   std::string activeSourceName;
   FramePtr lastPreviewFrame;
+  // Count delivered video frames before the UI samples the preview. Protected
+  // by frameSinkMutex, independent of encoder throughput and wall-clock steps.
+  struct PreviewMeter
+  {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start{}, last{};
+    unsigned intervals = 0;
+    double fps = 0;
+    void observe()
+    {
+      const auto now = Clock::now();
+      if (start == Clock::time_point{} || now - last >= std::chrono::seconds(3))
+      {
+        start = now;
+        intervals = 0;
+        fps = 0;
+      }
+      else
+      {
+        ++intervals;
+        const auto elapsed = std::chrono::duration<double>(now - start).count();
+        if (elapsed >= 1.0)
+        {
+          fps = intervals / elapsed;
+          start = now;
+          intervals = 0;
+        }
+      }
+      last = now;
+    }
+  } previewMeter;
   std::mutex frameSinkMutex;
   std::atomic<int> frameRotation{0};
   FrameIntervalMonitor frameIntervalMonitor;
@@ -125,7 +166,7 @@ private:
     if (protocol == "BASLER")
     {
 #ifdef HAVE_BASLER
-      videoReader = createBaslerReader();
+      videoReader = createBaslerReader(activeBasler);
 #endif
       if (!videoReader)
       {
@@ -148,10 +189,31 @@ private:
     return "";
   }
 
-  std::string startReader(const VideoReader::CameraInfo &camera,
-                          const std::string &protocol)
+  std::shared_ptr<CaptureHealth> healthFor(const std::string &serial)
   {
-    if (readerRunning && activeProtocol == protocol && activeSourceName == camera.name)
+    if (health->serial != serial)
+    {
+      health = std::make_shared<CaptureHealth>();
+      health->serial = serial;
+    }
+    return health;
+  }
+
+  std::string startReader(const VideoReader::CameraInfo &camera,
+                          const std::string &protocol, BaslerControls controls)
+  {
+    if (camera.basler && !activeBasler.matches(controls))
+    {
+      if (videoReader && activeProtocol == "BASLER")
+      {
+        stopReader();
+        videoReader.reset();
+      }
+      activeBasler = controls;
+    }
+    if (camera.basler != (protocol == "BASLER"))
+      return "Selected camera and protocol do not match.";
+    if (readerRunning && !baslerDisconnected && activeProtocol == protocol && activeSourceName == camera.name)
     {
       return "";
     }
@@ -177,12 +239,23 @@ private:
       lastPreviewFrame = nullptr;
     }
 
+    if (camera.basler)
+    {
+      videoReader->health = healthFor(camera.address);
+    }
+    baslerDisconnected = false;
     lastFrameArrivalMilli = 0;
     frameIntervalMonitor.reset();
     // Frame interval warnings are only for SRT sources.
     const bool checkFrameIntervals = protocol == "SRT";
-    err = videoReader->start(camera, [this, checkFrameIntervals](FramePtr frame)
+    err = videoReader->start(camera, [this, checkFrameIntervals, basler = camera.basler](FramePtr frame)
                              {
+                               if (frame->frameType == Frame::SOURCE_DISCONNECTED && basler)
+                               {
+                                 std::lock_guard<std::mutex> lock(frameSinkMutex);
+                                 baslerDisconnected = true;
+                                 lastPreviewFrame = nullptr;
+                               }
                                if (checkFrameIntervals)
                                {
                                  frameIntervalMonitor.addFrame(frame);
@@ -205,12 +278,18 @@ private:
                                  if (rotated)
                                    frame = rotated;
                                }
+                               slate.sample(*frame);
                                std::shared_ptr<FrameProcessor> processor;
                                {
                                  std::lock_guard<std::mutex> lock(frameSinkMutex);
                                  if (frame->frameType == Frame::FrameType::VIDEO)
                                  {
+                                   if (!lastPreviewFrame || lastPreviewFrame->xres != frame->xres ||
+                                       lastPreviewFrame->yres != frame->yres)
+                                     previewMeter = {};
+                                   previewMeter.observe();
                                    lastPreviewFrame = frame;
+                                   if (basler && baslerDisconnected) baslerDisconnected = false;
                                  }
                                  processor = frameProcessor;
                                }
@@ -237,6 +316,7 @@ private:
     }
     readerRunning = false;
     activeSourceName.clear();
+    slate.reset();
     frameIntervalMonitor.reset();
     scanPaused = false;
     {
@@ -296,6 +376,19 @@ private:
             std::cout << "  TXT  " << kv << "\n";
         }
 
+#ifdef HAVE_BASLER
+        try
+        {
+          auto devices = createBaslerReader()->getCameraList();
+          for (auto &device : devices)
+            device.basler = true;
+          list.insert(list.end(), devices.begin(), devices.end());
+        }
+        catch (const std::exception &ex)
+        {
+          std::cerr << "Basler discovery failed: " << ex.what() << std::endl;
+        }
+#endif
         {
           std::unique_lock<std::mutex> lock(scanMutex);
           camList = list;
@@ -439,6 +532,17 @@ public:
     {
       std::lock_guard<std::mutex> lock(frameSinkMutex);
       processor = frameProcessor;
+      statusInfo.previewWidth = statusInfo.previewHeight = 0;
+      statusInfo.previewFps = statusInfo.previewTarget = 0;
+      if (!processor && lastPreviewFrame &&
+          std::chrono::steady_clock::now() - previewMeter.last < std::chrono::seconds(3))
+      {
+        statusInfo.previewWidth = lastPreviewFrame->xres;
+        statusInfo.previewHeight = lastPreviewFrame->yres;
+        statusInfo.previewFps = previewMeter.fps;
+        if (lastPreviewFrame->frame_rate_D > 0)
+          statusInfo.previewTarget = double(lastPreviewFrame->frame_rate_N) / lastPreviewFrame->frame_rate_D;
+      }
     }
     const auto recording = processor != nullptr && status == "";
     if (recording)
@@ -450,8 +554,20 @@ public:
     }
     statusInfo.recording = recording;
     statusInfo.recordingDuration = recording ? elapsedSecondsUInt : 0;
-    statusInfo.readerRunning = readerRunning;
+    statusInfo.captureSamples.clear();
+    statusInfo.healthSerial.clear();
+    if (activeProtocol == "BASLER")
+    {
+      statusInfo.healthSerial = health->serial;
+      statusInfo.captureSamples = health->read();
+    }
+    statusInfo.reconnecting = readerRunning && baslerDisconnected;
+    statusInfo.readerRunning = readerRunning && !statusInfo.reconnecting;
     statusInfo.lastFrameArrivalMilli = lastFrameArrivalMilli.load();
+    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    statusInfo.ptpStatus = statusInfo.readerRunning && videoReader &&
+        nowMs - statusInfo.lastFrameArrivalMilli <= 2000 ? videoReader->ptpStatus() : "";
     return statusInfo;
   }
 
@@ -465,7 +581,7 @@ public:
                     const int recordingQuality = 80,
                     const bool overlapRecording = true,
                     const int64_t timestampCorrection100ns = 0,
-                    const bool useTimecode = false)
+                    const bool useTimecode = false, BaslerControls controls = {})
   {
     std::lock_guard<std::recursive_mutex> lock(controlMutex);
     this->srcName = srcName;
@@ -548,10 +664,11 @@ public:
     }
     {
       std::lock_guard<std::mutex> lock(frameSinkMutex);
+      if (camera.basler) processor->health = healthFor(camera.address);
       frameProcessor = processor;
     }
 
-    retval = startReader(camera, protocol);
+    retval = startReader(camera, protocol, controls);
     if (!retval.empty())
     {
       {
@@ -616,10 +733,32 @@ public:
     return "";
   }
 
-  std::string startPreview(const std::string srcName, const std::string protocol,
-                           const int rotation)
+  std::string previewExposure(const std::string& name, const BaslerControls& controls)
   {
     std::lock_guard<std::recursive_mutex> lock(controlMutex);
+    if (videoRecorder) return "Stop recording before changing Basler settings.";
+    if (!readerRunning || !videoReader || baslerDisconnected || activeProtocol != "BASLER" ||
+        activeSourceName != name) return "Basler preview is no longer active";
+    auto next = activeBasler;
+    next.autoExposure = controls.autoExposure;
+    next.exposureUs = controls.exposureUs;
+    next.gain = controls.gain;
+    auto error = videoReader->setExposure(next);
+    if (error.empty()) activeBasler = next;
+    return error;
+  }
+
+  BaslerLimits baslerLimits()
+  {
+    std::lock_guard<std::recursive_mutex> lock(controlMutex);
+    return videoReader ? videoReader->baslerLimits() : BaslerLimits{};
+  }
+
+  std::string startPreview(const std::string srcName, const std::string protocol,
+                           const int rotation, BaslerControls controls = {})
+  {
+    std::lock_guard<std::recursive_mutex> lock(controlMutex);
+    if (videoRecorder && protocol == "BASLER") return "Stop recording before changing Basler settings.";
     frameRotation = rotation;
     VideoReader::CameraInfo camera;
     if (!findCamera(srcName, camera))
@@ -628,7 +767,10 @@ public:
     }
 
     previewRequested = true;
-    return startReader(camera, protocol);
+    auto result = startReader(camera, protocol, controls);
+    if (camera.basler && result.empty())
+      SystemEventQueue::push("Basler", "Preview rotation " + std::to_string(rotation) + " degrees");
+    return result;
   }
 
   std::string stopPreview()

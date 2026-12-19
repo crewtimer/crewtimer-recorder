@@ -19,6 +19,7 @@ FramePtr cropFrame(const FramePtr &frame, int cropX, int cropY, int cropWidth,
       std::make_shared<Frame>(cropWidth, cropHeight, frame->pixelFormat);
   croppedFrame->timestamp = frame->timestamp;
   croppedFrame->receivedTs100ns = frame->receivedTs100ns;
+  croppedFrame->ptpLocked = frame->ptpLocked;
   croppedFrame->timecode100ns = frame->timecode100ns;
   croppedFrame->frame_rate_N = frame->frame_rate_N;
   croppedFrame->frame_rate_D = frame->frame_rate_D;
@@ -63,6 +64,7 @@ static void copyFrameProperties(const FramePtr &source, const FramePtr &destinat
 {
   destination->timestamp = source->timestamp;
   destination->receivedTs100ns = source->receivedTs100ns;
+  destination->ptpLocked = source->ptpLocked;
   destination->timecode100ns = source->timecode100ns;
   destination->frame_rate_N = source->frame_rate_N;
   destination->frame_rate_D = source->frame_rate_D;
@@ -115,6 +117,7 @@ FramePtr rotateUyvyToI420(const FramePtr &frame, int rotation)
                                          Frame::YUV420P);
   rotated->timestamp = frame->timestamp;
   rotated->receivedTs100ns = frame->receivedTs100ns;
+  rotated->ptpLocked = frame->ptpLocked;
   rotated->timecode100ns = frame->timecode100ns;
   rotated->frame_rate_N = frame->frame_rate_N;
   rotated->frame_rate_D = frame->frame_rate_D;
@@ -280,6 +283,7 @@ FramePtr rotateFrame180(const FramePtr &frame)
       std::make_shared<Frame>(frame->xres, frame->yres, frame->pixelFormat);
   rotated->timestamp = frame->timestamp;
   rotated->receivedTs100ns = frame->receivedTs100ns;
+  rotated->ptpLocked = frame->ptpLocked;
   rotated->timecode100ns = frame->timecode100ns;
   rotated->frame_rate_N = frame->frame_rate_N;
   rotated->frame_rate_D = frame->frame_rate_D;

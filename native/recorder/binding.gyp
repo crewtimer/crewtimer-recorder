@@ -1,4 +1,5 @@
 {
+  "variables": { "enable_basler%": 0, "pylon_root%": "C:/Program Files/Basler/pylon 8" },
   "targets": [
     {
       "target_name": "crewtimer_video_recorder",
@@ -24,6 +25,37 @@
         "<!(node -p \"require('node-addon-api').gyp\")"
       ],
       "conditions": [
+        ['enable_basler==1', {
+          "defines": ["HAVE_BASLER"],
+          "defines!": ["_HAS_EXCEPTIONS=0"],
+          "sources": ["src/BaslerReader.cpp", "src/basler/capture.cpp"],
+          "include_dirs": ["./src/basler"],
+          "conditions": [
+            ['OS=="win"', {
+              "include_dirs": ["<(pylon_root)/Development/include"],
+              "configurations": {
+                "Release": {
+                  "msvs_settings": {
+                    "VCCLCompilerTool": {"RuntimeTypeInfo": "true"}
+                  }
+                }
+              },
+              "msvs_settings": {
+                "VCCLCompilerTool": {
+                  "AdditionalOptions": ["/std:c++20", "/utf-8"],
+                  "RuntimeTypeInfo": "true",
+                  "WholeProgramOptimization": "false",
+                  "DebugInformationFormat": "3"
+                },
+                "VCLinkerTool": {"AdditionalLibraryDirectories": ["<(pylon_root)/Development/lib/x64"]}
+              }
+            }],
+            ['OS=="mac"', {
+              "xcode_settings": {"GCC_ENABLE_CPP_RTTI": "YES", "CLANG_CXX_LANGUAGE_STANDARD": "c++20", "FRAMEWORK_SEARCH_PATHS": ["/Library/Frameworks"]},
+              "libraries": ["-framework pylon"]
+            }]
+          ]
+        }],
         ['OS=="mac"', {
           "sources": ["src/macos/MacOSLocalNetworkPermission.mm"],
           "include_dirs": [
