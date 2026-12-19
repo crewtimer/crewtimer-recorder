@@ -76,6 +76,10 @@ export const [useSystemLog, setSystemLog, getSystemLog] = UseDatum<
 
 /** Shows the signal health panel on the Recorder tab. */
 export const [useNerdMode] = UseStoredDatum('nerdMode', false);
+export const [useCaptureHealthExpanded] = UseStoredDatum(
+  'captureHealthExpanded',
+  false,
+);
 
 /** Folder the current recording writes to; the setting may change mid-recording. */
 export const [useActiveRecordingFolder, setActiveRecordingFolder] =

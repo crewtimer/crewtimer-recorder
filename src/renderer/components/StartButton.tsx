@@ -6,6 +6,7 @@ import {
   getCameraTimeSample,
   getRecordingProps,
   useIsRecording,
+  useRecordingStatus,
   useRecordingProps,
 } from '../recorder/RecorderData';
 import { useCameraList } from '../recorder/CameraMonitor';
@@ -22,6 +23,8 @@ import {
 
 export const StartButton: React.FC = () => {
   const [isRecording] = useIsRecording();
+  const [{ reconnecting }] = useRecordingStatus();
+  const stoppingRetry = isRecording && reconnecting;
 
   const [recordingProps] = useRecordingProps();
   const [cameraList] = useCameraList();
@@ -81,9 +84,11 @@ export const StartButton: React.FC = () => {
   };
 
   const blockedReason =
-    !isRecording && !camFound
-      ? `Can't start: ${recordingProps.networkCamera ? 'camera not found' : 'no camera selected'}`
-      : '';
+    !isRecording && reconnecting
+      ? 'Reconnecting to camera…'
+      : !isRecording && !camFound
+        ? `Can't start: ${recordingProps.networkCamera ? 'camera not found' : 'no camera selected'}`
+        : '';
 
   return (
     <>
@@ -98,14 +103,18 @@ export const StartButton: React.FC = () => {
       )}
       <Button
         variant="contained"
-        color={isRecording ? 'error' : 'success'}
+        color={stoppingRetry ? 'warning' : isRecording ? 'error' : 'success'}
         disabled={!!blockedReason}
         aria-describedby={blockedReason ? 'start-blocked-reason' : undefined}
         onClick={handleToggleRecording}
         startIcon={isRecording ? <StopIcon /> : <FiberManualRecordIcon />}
         sx={{ height: 44, px: 2.5, whiteSpace: 'nowrap', flexShrink: 0 }}
       >
-        {isRecording ? 'Stop recording' : 'Start recording'}
+        {stoppingRetry
+          ? 'Stop reconnecting'
+          : isRecording
+            ? 'Stop recording'
+            : 'Start recording'}
       </Button>
     </>
   );

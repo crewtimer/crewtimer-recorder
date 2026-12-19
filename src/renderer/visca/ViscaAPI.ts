@@ -2,7 +2,7 @@
 /* eslint-disable no-bitwise */
 // ViscaCommand.ts
 
-import { sendViscaCommandToDevice } from '../recorder/RecorderApi';
+import { sendViscaCommandToDevice } from '../recorder/ViscaTransport';
 import { ViscaResponse } from '../recorder/ViscaTypes';
 import { snooze } from '../util/Util';
 import {

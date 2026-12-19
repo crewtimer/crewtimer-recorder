@@ -1,8 +1,8 @@
 /* eslint-disable no-bitwise */
 import { driveFocus, resetFocusEdges, stepFocus } from './ViscaAPI';
-import { sendViscaCommandToDevice } from '../recorder/RecorderApi';
+import { sendViscaCommandToDevice } from '../recorder/ViscaTransport';
 
-jest.mock('../recorder/RecorderApi', () => ({
+jest.mock('../recorder/ViscaTransport', () => ({
   sendViscaCommandToDevice: jest.fn(),
 }));
 jest.mock('../util/Util', () => ({ snooze: () => Promise.resolve() }));

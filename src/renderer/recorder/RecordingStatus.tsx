@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Box, LinearProgress, Stack, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
+import { captureHistory } from './CaptureHealth';
 import { queryRecordingStatus } from './RecorderApi';
 import {
   setRecordingStatus,
@@ -26,6 +27,9 @@ const checkStatus = () => {
         ...result,
         queriedAtMilli: Date.now(),
       };
+      if (status.healthSerial && status.captureSamples) {
+        captureHistory.append(status.healthSerial, status.captureSamples);
+      }
       setRecordingStatus(status);
       setIsRecording(status.recording);
       return result;
@@ -74,6 +78,18 @@ const RecordingStatus: React.FC = () => {
           NOT RECORDING
         </Typography>
       </Stack>
+    );
+  }
+
+  if (recordingStatus.reconnecting) {
+    return (
+      <Typography
+        role="status"
+        color="warning.main"
+        sx={{ fontSize: 13, fontWeight: 700 }}
+      >
+        RECONNECTING · Recording paused
+      </Typography>
     );
   }
 
