@@ -1,6 +1,5 @@
 import { Box, Typography } from '@mui/material';
-import { FC, useState } from 'react';
-import Measure from 'react-measure';
+import { FC, useLayoutEffect, useRef, useState } from 'react';
 
 interface WinDimensions {
   divwidth: number;
@@ -26,13 +25,20 @@ export const Foo: FC<WinDimensions> = ({ divwidth, divheight }) => {
 };
 
 export const FullSizeWindow: FC<FullSizeWindowProps> = ({ component }) => {
-  const [{ width, height }, setDimensions] = useState({
-    top: 170,
-    width: 2,
-    height: 2,
-  });
-
+  const container = useRef<HTMLDivElement>(null);
+  const [{ width, height }, setDimensions] = useState({ width: 2, height: 2 });
   const ChildComponent = component;
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width: w, height: h } = entry.contentRect;
+      setDimensions({ width: w, height: h });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div
@@ -47,26 +53,11 @@ export const FullSizeWindow: FC<FullSizeWindowProps> = ({ component }) => {
         flexDirection: 'column',
       }}
     >
-      <Measure
-        bounds
-        onResize={(contentRect) => {
-          if (contentRect.bounds) {
-            setDimensions({
-              top: contentRect.bounds.top,
-              width: contentRect.bounds.width,
-              height: contentRect.bounds.height,
-            });
-          }
-        }}
-      >
-        {({ measureRef }) => (
-          <div ref={measureRef} style={{ flexGrow: 1, width: '100%' }}>
-            <div style={{ position: 'absolute', width, height }}>
-              <ChildComponent divwidth={width} divheight={height} />
-            </div>
-          </div>
-        )}
-      </Measure>
+      <div ref={container} style={{ flexGrow: 1, width: '100%' }}>
+        <div style={{ position: 'absolute', width, height }}>
+          <ChildComponent divwidth={width} divheight={height} />
+        </div>
+      </div>
     </div>
   );
 };

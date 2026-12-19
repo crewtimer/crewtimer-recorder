@@ -63,7 +63,7 @@
     "clean": "rm -rf .erb/node_modules .erb/dll node_modules src/node_modules release/build release/app/node_modules native/recorder/build && yarn install"
   },
   "browserslist": [
-    "extends browserslist-config-erb"
+    "electron 43.0"
   ],
   "prettier": {
     "singleQuote": true,
