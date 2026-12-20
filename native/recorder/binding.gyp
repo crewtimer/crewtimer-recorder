@@ -1,5 +1,32 @@
 {
-  "variables": { "enable_basler%": 0, "pylon_root%": "C:/Program Files/Basler/pylon 8" },
+  "variables": {
+    "enable_basler%": 1,
+    "pylon_root%": "<!(node -p \"require('fs').existsSync('C:/Program Files/Basler/pylon/Development/include') ? 'C:/Program Files/Basler/pylon' : 'C:/Program Files/Basler/pylon 8'\")"
+  },
+  "target_defaults": {
+    "cflags_cc!": ["-std=c++11", "-std=gnu++11", "-std=c++14", "-std=gnu++14", "-std=c++17", "-std=gnu++17"],
+    "cflags_cc": ["-std=c++20"],
+    "msvs_settings": {
+      "VCCLCompilerTool": {
+        "LanguageStandard": "stdcpp20",
+        "AdditionalOptions!": [
+          # Node headers may inject a standard flag after LanguageStandard.
+          "/std:c++17", "-std:c++17", "/std:c++20", "-std:c++20",
+          # The Node executable's profile data does not apply to these targets.
+          "-fprofile-use=$(SolutionDir)node.profdata"
+        ]
+      },
+      "VCLinkerTool": {
+        "AdditionalOptions!": ["-fprofile-use=$(SolutionDir)node.profdata"]
+      }
+    },
+    # Node's common.gypi sets CLANG_CXX_LANGUAGE_STANDARD inside an OS=="mac"
+    # condition, which beats a plain value here (Node 22 headers give gnu++17).
+    # A trailing -std flag wins regardless of the header version.
+    "conditions": [['OS=="mac"', {
+      "xcode_settings": {"OTHER_CPLUSPLUSFLAGS": ["-std=gnu++20"]}
+    }]]
+  },
   "targets": [
     {
       "target_name": "crewtimer_video_recorder",
@@ -33,15 +60,16 @@
           # would make it a required dependency at startup.
           "conditions": [['OS=="win"', {"dependencies": ["crewtimer_basler"]}]],
           "msvs_settings": {
-            "VCCLCompilerTool": {"AdditionalOptions": ["/std:c++20", "/utf-8"]}
-          },
-          "xcode_settings": {"CLANG_CXX_LANGUAGE_STANDARD": "c++20"}
+            "VCCLCompilerTool": {
+              "AdditionalOptions": ["/utf-8"]
+            }
+          }
         }],
         ['OS=="mac"', {
           "sources": ["src/macos/MacOSLocalNetworkPermission.mm"],
           "include_dirs": [
               "./lib-build/ffmpeg-static-mac/include",
-              "/Library/NDI\ SDK\ for\ Apple/include/",
+              "/Library/NDI\\ SDK\\ for\\ Apple/include/",
               "./lib-build/opencv-static-mac/include/opencv4",
             ],
           "link_settings": {
@@ -121,7 +149,7 @@
             "include_dirs": ["<(pylon_root)/Development/include"],
             "msvs_settings": {
               "VCCLCompilerTool": {
-                "AdditionalOptions": ["/std:c++20", "/utf-8"],
+                "AdditionalOptions": ["/utf-8"],
                 "RuntimeTypeInfo": "true",
                 "ExceptionHandling": 1,
                 "WholeProgramOptimization": "false"
@@ -130,14 +158,17 @@
             }
           }],
           ['OS=="mac"', {
+            # node-gyp's Make generator needs explicit -F flags; the SDK also
+            # includes GenICam headers directly as <Base/...> and <GenApi/...>.
+            "include_dirs": ["/Library/Frameworks/pylon.framework/Headers/GenICam"],
             "xcode_settings": {
               "GCC_ENABLE_CPP_RTTI": "YES",
               "GCC_ENABLE_CPP_EXCEPTIONS": "YES",
-              "CLANG_CXX_LANGUAGE_STANDARD": "c++20",
+              "OTHER_CPLUSPLUSFLAGS": ["-F/Library/Frameworks"],
               "FRAMEWORK_SEARCH_PATHS": ["/Library/Frameworks"],
               "LD_RUNPATH_SEARCH_PATHS": ["/Library/Frameworks"]
             },
-            "libraries": ["-framework pylon"]
+            "libraries": ["-F/Library/Frameworks", "-framework pylon"]
           }]
         ]
       }]

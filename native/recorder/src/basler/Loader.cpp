@@ -16,7 +16,7 @@ namespace {
 namespace fs = std::filesystem;
 const char anchor = 0;
 constexpr const char* missing =
-    "Basler unavailable. Install the matching pylon runtime with GigE support and restart CrewTimer.";
+    "Basler unavailable. Install the matching pylon runtime with GigE support and restart CrewTimer Recorder.";
 
 const Adapter* load() {
 #ifdef _WIN32
@@ -36,14 +36,12 @@ const Adapter* load() {
     const auto* custom = _wgetenv(L"CREWTIMER_PYLON_RUNTIME");
     const auto* programFiles = _wgetenv(L"ProgramFiles");
     HMODULE module = nullptr;
-    DWORD error = ERROR_SUCCESS;
     auto tryRuntime = [&](const fs::path& dir) {
         if (!dir.is_absolute() || !fs::is_directory(dir)) return;
         const auto cookie = AddDllDirectory(dir.c_str());
         if (!cookie) return;
         module = LoadLibraryExW(path.c_str(), nullptr,
             LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
-        if (!module) error = GetLastError();
         RemoveDllDirectory(cookie);
     };
     if (custom) {
@@ -53,8 +51,7 @@ const Adapter* load() {
         tryRuntime(root / L"pylon/Runtime/x64");
         if (!module) tryRuntime(root / L"pylon 8/Runtime/x64");
     }
-    if (!module && !error) throw std::runtime_error(missing);
-    if (!module) throw std::runtime_error(std::string(missing) + " (Windows error " + std::to_string(error) + ")");
+    if (!module) throw std::runtime_error(missing);
     auto entry = reinterpret_cast<LoadAdapter>(GetProcAddress(module, adapterEntry));
 #else
     Dl_info info{};
@@ -73,7 +70,7 @@ const Adapter* load() {
 #endif
     const auto* api = entry ? entry() : nullptr;
     if (!api || !api->discover || !api->capture)
-        throw std::runtime_error("Incompatible Basler adapter. Reinstall CrewTimer.");
+        throw std::runtime_error("Incompatible Basler adapter. Reinstall CrewTimer Recorder.");
     return api;
 }
 }

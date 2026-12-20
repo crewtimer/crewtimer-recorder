@@ -4,20 +4,26 @@
   "description": "A node electron utility to write mp4 files for CrewTimer Video Review",
   "main": "index.js",
   "types": "index.d.ts",
+  "engines": {
+    "node": ">=22.9.0"
+  },
+  "config": {
+    "node_headers": "24.24.0"
+  },
   "scripts": {
     "install": "prebuild-install --verbose -r napi || node-gyp rebuild",
     "xinstall-prebuild": "prebuild-install --verbose -r napi",
-    "prebuild": "node node_modules/prebuild/bin.js --tag module --verbose --runtime napi --all --verbose",
+    "prebuild": "node scripts/prebuild.cjs --tag module --verbose --runtime napi --all",
     "pushrelease": "rm -rf node_modules build prebuilds yarn.lock && yarn install && yarn prebuild",
     "rebuild": "node node_modules/node-gyp/bin/node-gyp.js rebuild",
-    "uploadall": "node node_modules/prebuild/bin.js --tag module --verbose --upload-all",
-    "upload": "node node_modules/prebuild/bin.js --tag module --verbose --runtime napi",
+    "uploadall": "node scripts/prebuild.cjs --tag module --verbose --upload-all",
+    "upload": "node scripts/prebuild.cjs --tag module --verbose --runtime napi",
     "build": "node node_modules/node-gyp/bin/node-gyp.js rebuild",
     "testrebuild": "echo 'Building recorder' && mkdir -p ./release/Build &&cp ../../../../native/recorder/prebuilds/build/Release/crewtimer_video_recorder.node ./release/Build",
-    "build:mac-arm": "node node_modules/prebuild/bin.js --prerelease --napi --napi-version 6 --runtime napi --arch arm64 --platform darwin",
+    "build:mac-arm": "node scripts/prebuild.cjs --prerelease --target 6 --runtime napi --arch arm64 --platform darwin",
     "build:mac": "yarn build:mac-arm",
-    "build:win": "node node_modules/prebuild/bin.js --napi --napi-version 6 --runtime napi --arch=x64 --platform win32",
-    "build:win:local": "node node_modules/prebuild/bin.js --napi --napi-version 6 --runtime napi --arch=x64 --platform win32 --no-upload --no-upload-all",
+    "build:win": "node scripts/prebuild.cjs --target 6 --runtime napi --arch=x64 --platform win32",
+    "build:win:local": "node scripts/prebuild.cjs --target 6 --runtime napi --arch=x64 --platform win32 --no-upload --no-upload-all",
     "build:ffmpeg": "bash ./scripts/build-ffmpeg.sh",
     "rebuild:ffmpeg": "find lib-build -name libswscale.a -exec rm {} \\; && yarn build:ffmpeg",
     "clean": "rm -rf node_modules yarn.lock prebuilds build",
@@ -29,7 +35,7 @@
   "devDependencies": {
     "@types/node": "^22.9.1",
     "node-addon-api": "^8.2.2",
-    "node-gyp": "^10.2.0",
+    "node-gyp": "^12.1.0",
     "prebuild": "^13.0.1",
     "typescript": "^5.6.3"
   },

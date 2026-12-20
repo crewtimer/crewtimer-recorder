@@ -1,6 +1,7 @@
 # Basler live preview
 
-The Electron recorder uses node-gyp. Basler support is off by default. The native sources in
+The Electron recorder uses node-gyp. Basler support is built by default and requires the
+pylon C++ SDK on the build machine. The native sources in
 src/basler come from nts_basler_recorder. BaslerReader.cpp adapts the camera timestamps and
 converts BGR to planar I420 for the existing CrewTimer preview pipeline.
 
@@ -9,8 +10,12 @@ converts BGR to planar I420 for the existing CrewTimer preview pipeline.
 Use a checkout with the normal CrewTimer dependencies already installed, the pylon C++ SDK
 and its installed x64 runtime. Run from the repository root in PowerShell.
 
+The build checks `C:\Program Files\Basler\pylon\Development\include` first,
+then falls back to the `pylon 8` installation. Headers and libraries use the same
+installation root. For a custom SDK location, pass `--pylon_root="C:/path/to/pylon"`
+to node-gyp.
+
 ~~~powershell
-$env:GYP_DEFINES = 'enable_basler=1'
 Push-Location native/recorder
 node node_modules/node-gyp/bin/node-gyp.js rebuild
 Pop-Location
@@ -40,7 +45,8 @@ With the SDK installed, run node native/recorder/tests/basler-runtime.cjs after 
 
 Run the app normally and select the Basler model and serial in the camera picker. The
 protocol follows the selected camera. A normal install can replace the local addon.
-Remove enable_basler from GYP_DEFINES and rebuild to return to the standard configuration.
+To build without Basler or the pylon SDK, set `GYP_DEFINES=enable_basler=0` before
+running node-gyp or prebuild. For CMake, configure with `-DENABLE_BASLER=OFF`.
 
 ## Windows NVENC strip test
 

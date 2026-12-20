@@ -4,6 +4,8 @@
 
 1. Install nvm to manage node versions.
 
+Use Node 24.24.0 (pinned in `.nvmrc`). Build tooling requires Node 22.9.0 or newer.
+
 ### Macos
 
 Install brew from [brew.sh](https://brew.sh)
@@ -15,7 +17,8 @@ brew install yasm
 brew install pkg-config
 brew install cmake
 
-nvm install 18
+nvm install
+nvm use
 npm i -g yarn
 ```
 

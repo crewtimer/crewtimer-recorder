@@ -4,6 +4,17 @@ An electron native module for recording video for use with CrewTimer.  The packa
 
 ## Toolchains
 
+Use Node 24.24.0, pinned in the repository's `.nvmrc`; Node 22.9.0 is the minimum
+for build tooling. From the repository root, run `nvm install` and `nvm use`.
+With nvm-windows, run `nvm install 24.24.0` and `nvm use 24.24.0` explicitly.
+After updating this checkout, run `yarn install --ignore-scripts` here to install
+node-gyp 12, which supports Visual Studio 2026.
+
+All native targets use C++20. The prebuild scripts pin Node headers to 24.24.0
+through `config.node_headers` in `package.json`, independently of their Node-API
+6 binary format. Keep that header pin and `.nvmrc` aligned when updating Node.
+Direct node-gyp builds use the running Node version's headers unless overridden.
+
 Building this native module on windows requires building both opencv and ffmpeg from source to allow static linking to the C++ code.  This requires build tools and a few custom scripts.
 
 ### MacOS Toolchain
@@ -78,9 +89,9 @@ still runs on PCs without an NVIDIA GPU; the recorder then falls back to the nex
 NVENC needs NVIDIA driver 471.41 or later. An existing build without NVENC is rebuilt
 automatically.
 
-For optional Basler support, see [BASLER.md](BASLER.md). Set GYP_DEFINES=enable_basler=1
-and install both the recorder module and its companion adapter. The standard build below
-requires no pylon SDK.
+The default build includes the Basler adapter and requires the pylon C++ SDK.
+Set `GYP_DEFINES=enable_basler=0` to build without the adapter or SDK.
+See [BASLER.md](BASLER.md) for setup and runtime requirements.
 
 To build the module locally and use it in the app (instead of the downloaded prebuild):
 
@@ -89,6 +100,8 @@ cd native/recorder
 yarn install --ignore-scripts      # skip if the Mac has installed node_modules; the install script would fetch the prebuild
 node node_modules/node-gyp/bin/node-gyp.js rebuild --arch=x64
 cp build/Release/crewtimer_video_recorder.node \
+   ../../release/app/node_modules/crewtimer_video_recorder/build/Release/
+cp build/Release/crewtimer_basler.dll \
    ../../release/app/node_modules/crewtimer_video_recorder/build/Release/
 cd ../..
 npm run build
@@ -119,8 +132,8 @@ local prebuild`). Delete the tarball when you want the published prebuild again.
 Set up nvm/node:
 
 ```bash
-nvm install 18
-nvm use 18
+nvm install 24.24.0
+nvm use 24.24.0
 npm i -g yarn
 ```
 

@@ -13,12 +13,12 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # Declare an option for enabling Basler support
-option(ENABLE_BASLER "Enable support for Basler cameras" OFF)
+option(ENABLE_BASLER "Enable support for Basler cameras" ON)
 option(USE_OPENCV "Use OpenCV features" ON)
 option(USE_FFMPEG "Use OpenCV features" ON)
 
 # Set C++ standard
-set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
 message(STATUS "${CMAKE_PREFIX_PATH}")
@@ -143,7 +143,6 @@ if(ENABLE_BASLER)
     # Add definitions that might be needed by your project
     add_definitions(-DHAVE_BASLER)
     find_package(pylon CONFIG REQUIRED)
-    set(CMAKE_CXX_STANDARD 20)
     add_library(crewtimer_basler SHARED src/basler/capture.cpp)
     set_target_properties(crewtimer_basler PROPERTIES PREFIX "")
     target_link_libraries(crewtimer_basler PRIVATE pylon::pylon)

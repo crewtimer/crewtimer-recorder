@@ -4,5 +4,9 @@
   <dict>
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
+    <!-- The optional Basler adapter loads /Library/Frameworks/pylon.framework,
+         which is signed by Basler's team, not ours. -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
   </dict>
 </plist>

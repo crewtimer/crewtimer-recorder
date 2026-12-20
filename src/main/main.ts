@@ -10,7 +10,14 @@
  */
 import './dll-path';
 import path from 'path';
-import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  nativeTheme,
+  screen,
+  session,
+  shell,
+} from 'electron';
 import electronDebug from 'electron-debug';
 import {
   requestLocalNetworkPermission,
@@ -92,7 +99,12 @@ const installExtensions = async () => {
   return installer
     .default(
       extensions.map((name) => installer[name]),
-      forceDownload,
+      {
+        forceDownload,
+        // Installer v4 uses the old Session API; Extensions provides the same
+        // methods and events through Electron's current API.
+        session: session.defaultSession.extensions,
+      },
     )
     .catch(console.log);
 };

@@ -307,7 +307,7 @@
     "url": "https://opencollective.com/electron-react-boilerplate-594"
   },
   "engines": {
-    "node": ">=14.x",
+    "node": ">=22.9.0",
     "npm": ">=7.x"
   },
   "electronmon": {

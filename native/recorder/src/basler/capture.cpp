@@ -1,3 +1,10 @@
+#ifdef _WIN32
+// pylon includes Windows headers; keep their min/max macros out of C++ calls.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
+
 #include "nts_capture.hpp"
 #include <algorithm>
 #include <cstdio>
