@@ -355,10 +355,12 @@ void FrameProcessor::processFrames()
         statusInfo.frameBacklog = frameQueue.size();
       }
       lock.unlock();
-      // If a source-disconnected frame is received, close the current file immediately.
-      if (video_frame->frameType == Frame::FrameType::SOURCE_DISCONNECTED)
+      // Markers share the video queue so the new clock never enters the old file.
+      const bool clockBoundary = video_frame->frameType == Frame::CLOCK_BOUNDARY;
+      if (clockBoundary || video_frame->frameType == Frame::SOURCE_DISCONNECTED)
       {
-        SystemEventQueue::instance().push("fproc", "Source disconnected - splitting file immediately");
+        SystemEventQueue::push("fproc", clockBoundary ? "Clock changed - splitting file immediately"
+                                                   : "Source disconnected - splitting file immediately");
         if (frameCount > 0)
         {
           closeRecording();
@@ -692,7 +694,17 @@ void FrameProcessor::processFrames()
       {
         SystemEventQueue::instance().push(
             "fproc", "Error: Frame queue overflow, discarding frames");
-        frameQueue = std::queue<FramePtr>();
+        if (health)
+        {
+          uint64_t discarded = 0;
+          while (!frameQueue.empty())
+          {
+            if (frameQueue.front()->frameType == Frame::VIDEO) ++discarded;
+            frameQueue.pop();
+          }
+          health->discarded += discarded;
+        }
+        else frameQueue = std::queue<FramePtr>();
       }
     }
   }

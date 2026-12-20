@@ -1,6 +1,9 @@
 import { ReactNode } from 'react';
 import { Box, ButtonBase, Stack, Tooltip } from '@mui/material';
-import { useRecordingProps } from '../recorder/RecorderData';
+import {
+  useRecordingProps,
+  useRecordingStatus,
+} from '../recorder/RecorderData';
 import { useCameraList } from '../recorder/CameraMonitor';
 import {
   formatBytes,
@@ -9,6 +12,14 @@ import {
   useSignalStats,
 } from '../recorder/SignalHealth';
 import { useSelectedPage } from '../pages/SelectedPage';
+
+const formatFrameRate = (measured: number, target: number) => {
+  if (!(measured > 0)) return `${Math.round(target)} fps`;
+  const rate = `${Math.round(measured)} fps`;
+  return target > 0
+    ? `${rate} (${Math.round((100 * measured) / target)}%)`
+    : rate;
+};
 
 const toneColor = (tone: Tone) => (tone ? `${tone}.main` : 'text.secondary');
 
@@ -34,6 +45,7 @@ const Dot = ({ color }: { color: string }) => (
 export const StatusBar = () => {
   const [{ networkCamera, protocol, cropArea }] = useRecordingProps();
   const [cameraList] = useCameraList();
+  const [{ ptpStatus }] = useRecordingStatus();
   const [, setSelectedPage] = useSelectedPage();
   const stats = useSignalStats();
   const camera = cameraList.find((c) => c.name === networkCamera);
@@ -84,11 +96,16 @@ export const StatusBar = () => {
       </Stack>
 
       <Stack direction="row" alignItems="center" spacing={2} sx={{ flex: 1 }}>
+        {protocol === 'BASLER' && camera && ptpStatus && (
+          <Stat tone={ptpStatus === 'PTP Pending' ? 'warning' : 'success'}>
+            {ptpStatus}
+          </Stat>
+        )}
         {stats.recording && stats.width > 0 && (
           <>
             <Stat>{`${stats.width}×${stats.height}${cropText}`}</Stat>
             <Tooltip
-              title={`Actual (from camera timestamps) / target frame rate${stats.lowFrameRate ? ': low data rate, frames are being lost' : ''}`}
+              title={`${stats.measuredFps > 0 ? `Measured ${stats.measuredFps.toFixed(2)} fps · ` : ''}Target ${stats.fps.toFixed(2)} fps${stats.lowFrameRate ? ' · Low data rate, frames are being lost' : ''}`}
             >
               <span>
                 <Stat
@@ -98,9 +115,7 @@ export const StatusBar = () => {
                     undefined
                   }
                 >
-                  {stats.measuredFps
-                    ? `${stats.measuredFps.toFixed(2)} / ${stats.fps.toFixed(2)} fps`
-                    : `${stats.fps.toFixed(2)} fps`}
+                  {formatFrameRate(stats.measuredFps, stats.fps)}
                 </Stat>
               </span>
             </Tooltip>

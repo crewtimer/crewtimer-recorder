@@ -111,6 +111,9 @@ class FFVideoRecorder : public VideoRecorder
   AVPacket *pkt = nullptr;
   struct SwsContext *sws_ctx = nullptr;
   AVCodecContext *pCodecCtx = nullptr;
+  AVBSFContext *cropFilter = nullptr;
+  int visibleWidth = 0, visibleHeight = 0;
+  AVRational sourceRate = {0, 1};
   // Oldest first; more than one while earlier files wait for their last packets.
   std::deque<OutputFile> outputs;
   // Overlap only: recent packets, forced keyframes, and the capture times of recent frames.
@@ -209,14 +212,17 @@ public:
   {
     // A bad source frame rate estimate must not reach the encoder, whose rate
     // control budgets bits per frame from it.
+    sourceRate = av_d2q(fps, 100000);
     constexpr float maxEncodeFps = 120.0f;
     if (fps > maxEncodeFps)
     {
       SystemEventQueue::push("ffmpeg", "Warning: source frame rate " + std::to_string(fps) +
-                                           " fps exceeds encoder limit; encoding at " +
-                                           std::to_string(maxEncodeFps) + " fps");
+                                           " fps; setting nominal encoder rate to " +
+                                           std::to_string(maxEncodeFps) + " fps, preserving source timestamps");
       fps = maxEncodeFps;
     }
+    visibleWidth = width;
+    visibleHeight = height;
     firstTimestamp100ns = timestamp;
     lastFramePts = AV_NOPTS_VALUE;
     framesSent = 0;
@@ -274,7 +280,51 @@ public:
         continue;
       }
       codecName = codec->name;
+      // Avoid a failed hardware probe while the capture queue is filling.
+      // NVENC needs at least 160x64 on Turing. MF software accepts a smaller surface.
+      const bool nvencStrip = name == "h264_nvenc" && (width < 160 || height < 64);
+      const bool mfStrip = name == "h264_mf" && av_q2d(sourceRate) > maxEncodeFps &&
+                           (width < 48 || height < 48);
+      if ((nvencStrip || mfStrip) && width > 0 && height > 0 && !((width | height) & 1))
+      {
+        const int w = std::max(width, nvencStrip ? 160 : 64), h = std::max(height, 64);
+        err = openEncoder(codec, w, h, fps, mfStrip);
+        if (err.empty() && initCropFilter())
+        {
+          SystemEventQueue::push("ffmpeg", "Strip " + std::to_string(width) + "x" +
+              std::to_string(height) + " encoded on " + std::to_string(w) + "x" + std::to_string(h) + " surface");
+          opened = true;
+          break;
+        }
+        av_bsf_free(&cropFilter);
+        avcodec_free_context(&pCodecCtx);
+      }
       err = openEncoder(codec, width, height, fps);
+      // Some Media Foundation transforms reject narrow finish-camera strips.
+      // Keep the original image at (0,0) and signal its visible size in the SPS.
+      if (!err.empty() && name == "h264_mf" && (width < 160 || height < 64) &&
+          width > 0 && height > 0 && !((width | height) & 1))
+      {
+        // Above 120 FPS the smaller software path can keep up with very thin strips
+        // where the larger hardware surface cannot. Try both if necessary.
+        auto retry = [&](int minWidth) {
+          avcodec_free_context(&pCodecCtx);
+          const int paddedWidth = std::max(width, minWidth);
+          const int paddedHeight = std::max(height, 64);
+          SystemEventQueue::push("ffmpeg", "Retrying h264_mf at " + std::to_string(paddedWidth) + "x" +
+              std::to_string(paddedHeight) + " with visible area " + std::to_string(width) + "x" + std::to_string(height));
+          return openEncoder(codec, paddedWidth, paddedHeight, fps);
+        };
+        if (width < 64 && av_q2d(sourceRate) > maxEncodeFps)
+          err = retry(64);
+        if (!err.empty())
+          err = retry(160);
+        if (err.empty() && !initCropFilter())
+        {
+          av_bsf_free(&cropFilter);
+          err = "Error: Cannot signal the visible H.264 frame size";
+        }
+      }
       if (err.empty())
       {
         opened = true;
@@ -345,12 +395,21 @@ public:
       SystemEventQueue::push("ffmpeg", msg);
       return msg;
     }
+    if (video_frame->xres != visibleWidth || video_frame->yres != visibleHeight)
+      return "Error: Input dimensions changed during recording";
+    if (cropFilter)
+    {
+      ptrdiff_t strides[4] = {pFrame->linesize[0], pFrame->linesize[1], pFrame->linesize[2], 0};
+      if (av_image_fill_black(pFrame->data, strides, pCodecCtx->pix_fmt, AVCOL_RANGE_MPEG,
+                              pFrame->width, pFrame->height) < 0)
+        return "Error: Cannot initialize encoder padding";
+    }
     if (video_frame->pixelFormat == Frame::PixelFormat::YUV420P)
     {
       // I420 layout: Y plane at data, U at data+w*h, V at data+w*h*5/4
       // Direct plane copy into the encoder AVFrame — no color space conversion needed
-      const int w = pCodecCtx->width;
-      const int h = pCodecCtx->height;
+      const int w = visibleWidth;
+      const int h = visibleHeight;
       const uint8_t *srcY = video_frame->data;
       const uint8_t *srcU = srcY + w * h;
       const uint8_t *srcV = srcU + (w / 2) * (h / 2);
@@ -397,12 +456,12 @@ public:
           break;
         }
         sws_ctx = sws_getContext(
-            pCodecCtx->width, pCodecCtx->height, src_fmt, pCodecCtx->width,
-            pCodecCtx->height, pCodecCtx->pix_fmt,
+            visibleWidth, visibleHeight, src_fmt, visibleWidth,
+            visibleHeight, pCodecCtx->pix_fmt,
             SWS_BICUBIC, NULL, NULL, NULL);
       }
       uint8_t *inData[1] = {video_frame->data};
-      sws_scale(sws_ctx, inData, inLinesize, 0, pCodecCtx->height, pFrame->data,
+      sws_scale(sws_ctx, inData, inLinesize, 0, visibleHeight, pFrame->data,
                 pFrame->linesize);
     }
 
@@ -620,6 +679,7 @@ public:
     keyFramePts.clear();
     sentFrames.clear();
 
+    av_bsf_free(&cropFilter);
     if (pCodecCtx)
     {
       avcodec_free_context(&pCodecCtx);
@@ -666,15 +726,30 @@ public:
   }
 
 private:
-  // Open codec as pCodecCtx with the recording quality settings. On failure the caller
-  // frees pCodecCtx and may try another encoder.
-  std::string openEncoder(const AVCodec *codec, int width, int height, float fps)
+  // Rewrite both the global header and the headers carried by keyframes.
+  bool initCropFilter()
+  {
+    const auto *filter = av_bsf_get_by_name("h264_metadata");
+    if (!filter || av_bsf_alloc(filter, &cropFilter) < 0 ||
+        avcodec_parameters_from_context(cropFilter->par_in, pCodecCtx) < 0)
+      return false;
+    cropFilter->time_base_in = pCodecCtx->time_base;
+    if (pCodecCtx->width != visibleWidth &&
+        av_opt_set_int(cropFilter->priv_data, "crop_right", pCodecCtx->width - visibleWidth, 0) < 0)
+      return false;
+    if (pCodecCtx->height != visibleHeight &&
+        av_opt_set_int(cropFilter->priv_data, "crop_bottom", pCodecCtx->height - visibleHeight, 0) < 0)
+      return false;
+    return av_bsf_init(cropFilter) >= 0;
+  }
+
+  std::string openEncoder(const AVCodec *codec, int width, int height, float fps, bool preferSoftware = false)
   {
     // Media Foundation targets a bitrate; other encoders target quality.
     const int64_t mfBitRate = mediaFoundationBitRate(recordingQuality);
     // Hardware MFTs (Intel Quick Sync at least) only accept NV12 and fail format
     // negotiation on YUV420P. The software fallback keeps YUV420P.
-    bool mfHardware = codecName == "h264_mf" && !forceSoftware;
+    bool mfHardware = codecName == "h264_mf" && !forceSoftware && !preferSoftware;
     auto allocCodecContext = [&]() -> AVCodecContext *
     {
       AVCodecContext *ctx = avcodec_alloc_context3(codec);
@@ -793,7 +868,10 @@ private:
     if (openResult < 0)
     {
       av_dict_free(&codec_options);
-      return "Error: Could not open codec " + codecName;
+      char detail[AV_ERROR_MAX_STRING_SIZE] = {};
+      av_strerror(openResult, detail, sizeof(detail));
+      return "Error: Could not open codec " + codecName + " at " + std::to_string(width) + "x" +
+             std::to_string(height) + " (" + detail + ")";
     }
 
     if (av_dict_count(codec_options) != 0)
@@ -830,7 +908,7 @@ private:
   int64_t splitStartPts(int64_t splitPts) const
   {
     const int64_t overlapPts = int64_t(TimingConstants::RecordingOverlap100ns / 10);
-    const int64_t halfFramePts = int64_t(500000 / av_q2d(pCodecCtx->framerate));
+    const int64_t halfFramePts = int64_t(500000 / av_q2d(sourceRate));
     int64_t start = outputs.back().livePts;
     for (int64_t key : keyFramePts)
     {
@@ -880,8 +958,12 @@ private:
 
   // Send an encoded packet to every file that holds it, and close a file once the next one
   // has started and the encoder has moved past the file's end.
-  std::string handlePacket(const AVPacket *packet)
+  std::string handlePacket(AVPacket *packet)
   {
+    // Rewrite in-band headers once, before split files can reuse this packet.
+    if (cropFilter && (av_bsf_send_packet(cropFilter, packet) < 0 ||
+                       av_bsf_receive_packet(cropFilter, packet) < 0))
+      return "Error: Could not apply H.264 crop metadata";
     const uint64_t ts100ns = overlap ? captureTime(packet->pts) : firstTimestamp100ns + packet->pts * 10;
     if (overlap)
     {
@@ -960,7 +1042,7 @@ private:
       out->dts -= file.startPts;
     }
     av_packet_rescale_ts(out, pCodecCtx->time_base, file.stream->time_base);
-    out->duration = av_rescale_q(1, av_inv_q(pCodecCtx->framerate), file.stream->time_base);
+    out->duration = av_rescale_q(1, av_inv_q(sourceRate), file.stream->time_base);
     out->stream_index = file.stream->index;
     const int ret = av_write_frame(file.formatCtx, out);
     av_packet_free(&out);
@@ -1010,11 +1092,17 @@ private:
     file.stream->id = pFormatCtx->nb_streams - 1;
     file.stream->time_base = pCodecCtx->time_base; // Use same timebase for both
 
-    if (avcodec_parameters_from_context(file.stream->codecpar, pCodecCtx) < 0)
+    const int copyResult = cropFilter
+        ? avcodec_parameters_copy(file.stream->codecpar, cropFilter->par_out)
+        : avcodec_parameters_from_context(file.stream->codecpar, pCodecCtx);
+    if (copyResult < 0)
     {
       const auto msg = "Error: Could not copy codec parameters";
       SystemEventQueue::push("ffmpeg", msg);
+      return msg;
     }
+    file.stream->codecpar->width = visibleWidth;
+    file.stream->codecpar->height = visibleHeight;
 
     if (!(pFormatCtx->oformat->flags & AVFMT_NOFILE))
     {

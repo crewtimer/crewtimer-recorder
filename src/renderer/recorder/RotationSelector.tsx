@@ -6,7 +6,7 @@ import {
   useRecordingPropsPending,
 } from './RecorderData';
 
-const RotationSelector: React.FC = () => {
+const RotationSelector = ({ disabled = false }: { disabled?: boolean }) => {
   const [recordingProps, setRecordingProps] = useRecordingProps();
   const [, setGuide] = useGuide();
   const [, setRecordingPropsPending] = useRecordingPropsPending();
@@ -24,6 +24,7 @@ const RotationSelector: React.FC = () => {
   return (
     <Select
       size="small"
+      disabled={disabled}
       value={recordingProps.rotation || 0}
       onChange={handleChange}
       inputProps={{ 'aria-label': 'Rotation' }}

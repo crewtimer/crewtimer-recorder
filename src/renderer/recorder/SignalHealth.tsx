@@ -19,6 +19,8 @@ export const DISK_WARN_PERCENT = 85;
 // A running reader with no video frame for this long is not connected
 const FRAME_ARRIVAL_TIMEOUT_MS = 3000;
 
+const formatFps = (fps: number) => fps.toFixed(fps >= 100 ? 0 : 2);
+
 export const formatBytes = (bytes: number) =>
   bytes >= 1e12
     ? `${(bytes / 1e12).toFixed(1)} TB`
@@ -85,19 +87,13 @@ export const useSignalStats = () => {
   const [log] = useSystemLog();
   const [disk] = useRecordingDiskUsage();
 
-  const {
-    fps,
-    measuredFps,
-    clockOffsetMs,
-    lastTsMilli,
-    frameBacklog,
-    width,
-    height,
-    filename,
-    lowFrameRate,
-  } = status.frameProcessor;
+  const { clockOffsetMs, lastTsMilli, frameBacklog, filename, lowFrameRate } =
+    status.frameProcessor;
+  const source = status.recording ? status.frameProcessor : status.preview;
+  const { fps = 0, measuredFps = 0, width = 0, height = 0 } = source ?? {};
   // More than 1% off the camera's declared rate means frames are missing or extra
-  const fpsOff = measuredFps > 0 && Math.abs(measuredFps - fps) > 0.01 * fps;
+  const fpsOff =
+    fps > 0 && measuredFps > 0 && Math.abs(measuredFps - fps) > 0.01 * fps;
   const gaps = log.filter(isGapEvent);
   // While recording, the native module measures the offset where frames arrive;
   // otherwise fall back to the preview frame sampled by the UI.
@@ -133,6 +129,7 @@ export const useSignalStats = () => {
 
   return {
     recording: status.recording,
+    reconnecting: status.reconnecting,
     connected,
     filename,
     fps,
@@ -160,6 +157,8 @@ export const useSignalStats = () => {
 export const SignalHealth = ({ connected }: { connected: boolean }) => {
   const {
     recording,
+    reconnecting,
+    connected: receiving,
     fps,
     measuredFps,
     fpsOff,
@@ -172,6 +171,22 @@ export const SignalHealth = ({ connected }: { connected: boolean }) => {
     clockOff,
     lowFrameRate,
   } = useSignalStats();
+
+  if (
+    reconnecting ||
+    (recording && (!receiving || (lowFrameRate && !measuredFps)))
+  ) {
+    return (
+      <Panel title="Signal health">
+        <Typography role="status" color="error.main" variant="body2">
+          {reconnecting
+            ? 'Camera disconnected. Reconnecting…'
+            : 'No frames arriving.'}
+          {recording && ' Recording will resume when video returns.'}
+        </Typography>
+      </Panel>
+    );
+  }
 
   if (!connected) {
     return (
@@ -211,11 +226,11 @@ export const SignalHealth = ({ connected }: { connected: boolean }) => {
       >
         <Metric
           label="Frame rate (actual)"
-          value={recording && measuredFps ? measuredFps.toFixed(2) : '—'}
+          value={measuredFps ? formatFps(measuredFps) : '—'}
           note={
-            recording && fps
-              ? `${lowFrameRate ? 'low data rate, ' : ''}target ${fps.toFixed(2)}`
-              : 'while recording'
+            fps
+              ? `${lowFrameRate ? 'low data rate, ' : ''}target ${formatFps(fps)}`
+              : 'Waiting for video'
           }
           tone={(lowFrameRate && 'error') || (fpsOff && 'warning') || undefined}
         />
@@ -232,11 +247,11 @@ export const SignalHealth = ({ connected }: { connected: boolean }) => {
         <Metric
           label="Pixel rate"
           value={
-            recording && measuredFps
+            measuredFps
               ? `${Math.round((width * height * measuredFps) / 1e6)} Mpx/s`
               : '—'
           }
-          note={recording ? `${width}×${height}` : 'while recording'}
+          note={width && height ? `${width}×${height}` : 'Waiting for video'}
         />
         <Metric
           label="Encoder backlog"

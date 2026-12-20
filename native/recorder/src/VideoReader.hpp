@@ -4,10 +4,13 @@
 #include <memory>
 #include <string>
 #include "VideoUtils.hpp"
+#include "CaptureHealth.hpp"
+#include "basler/Controls.hpp"
 
 class VideoReader
 {
 public:
+  std::shared_ptr<CaptureHealth> health;
   using AddFrameFunction = std::function<void(FramePtr)>;
   typedef struct CameraInfo
   {
@@ -15,6 +18,7 @@ public:
     std::string address;
     uint16_t port;
     std::string url;
+    bool basler = false;
     CameraInfo() {}
     CameraInfo(std::string name, std::string address, uint16_t port)
         : name(name), address(address), port(port)
@@ -37,9 +41,12 @@ public:
   {
     return std::vector<CameraInfo>();
   };
+  virtual std::string ptpStatus() const { return {}; }
+  virtual std::string setExposure(const BaslerControls&) { return "Live exposure unavailable"; }
+  virtual BaslerLimits baslerLimits() const { return {}; }
   virtual ~VideoReader() {}
 };
 
-std::shared_ptr<VideoReader> createBaslerReader();
+std::shared_ptr<VideoReader> createBaslerReader(BaslerControls controls = {});
 std::shared_ptr<VideoReader> createNdiReader();
 std::shared_ptr<VideoReader> createSrtReader();

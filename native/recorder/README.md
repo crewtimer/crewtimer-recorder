@@ -78,6 +78,10 @@ still runs on PCs without an NVIDIA GPU; the recorder then falls back to the nex
 NVENC needs NVIDIA driver 471.41 or later. An existing build without NVENC is rebuilt
 automatically.
 
+For optional Basler support, see [BASLER.md](BASLER.md). Set GYP_DEFINES=enable_basler=1
+and install both the recorder module and its companion adapter. The standard build below
+requires no pylon SDK.
+
 To build the module locally and use it in the app (instead of the downloaded prebuild):
 
 ```bash

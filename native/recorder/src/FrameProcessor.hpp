@@ -12,6 +12,7 @@
 
 #include "VideoRecorder.hpp"
 #include "VideoUtils.hpp"
+#include "CaptureHealth.hpp"
 
 /**
  * Class responsible for processing video frames.
@@ -20,6 +21,7 @@ class FrameProcessor
 {
 
 public:
+  std::shared_ptr<CaptureHealth> health;
   struct StatusInfo
   {
     bool recording = false;

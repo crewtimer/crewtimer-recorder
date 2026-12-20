@@ -1,6 +1,7 @@
-import uuidgen from 'short-uuid';
 import { HandlerResponse } from '../msgbus/MsgbusTypes';
 import {
+  BaslerLimits,
+  BaslerSettings,
   StartRecorderMessage,
   PreviewRecorderMessage,
   RecorderMessage,
@@ -30,7 +31,7 @@ import {
   setWaypointList,
 } from './RecorderData';
 import { showErrorDialog } from '../components/ErrorDialog';
-import { ViscaMessage, ViscaMessageProps, ViscaResponse } from './ViscaTypes';
+import { handleViscaResult } from './ViscaTransport';
 import { setViscaState } from '../visca/ViscaState';
 import { eventLevel } from '../pages/RecordingLogTable';
 import { sendViscaCommand } from '../visca/ViscaAPI';
@@ -50,6 +51,8 @@ import { snooze } from '../util/Util';
  * time; none if it doesn't answer in time.
  */
 const frameTimeSettings = async () => {
+  if (getRecordingProps().protocol === 'BASLER')
+    return { timestampCorrection100ns: 0, useTimecode: false };
   const version = await Promise.race([
     sendViscaCommand({ type: 'VERSION_VALUE' }),
     snooze(2000).then(() => undefined),
@@ -107,13 +110,17 @@ export const stopRecording = () => {
     });
 };
 
-export const startPreview = () => {
+export const startPreview = (settings?: BaslerSettings) => {
   const recordingProps = { ...DefaultRecordingProps, ...getRecordingProps() };
   return window.msgbus
-    .sendMessage<PreviewRecorderMessage, HandlerResponse>('recorder', {
+    .sendMessage<
+      PreviewRecorderMessage,
+      HandlerResponse & { baslerLimits?: BaslerLimits }
+    >('recorder', {
       op: 'start-preview',
       props: {
         networkCamera: recordingProps.networkCamera,
+        basler: settings ?? recordingProps.basler,
         protocol: recordingProps.protocol,
         rotation: recordingProps.rotation,
       },
@@ -212,41 +219,6 @@ export const updateSettings = (props: {
       props,
     },
   );
-};
-
-const viscaHandlers: { [key: string]: (reult: ViscaResponse) => void } = {};
-export const sendViscaCommandToDevice = async ({
-  ip,
-  port,
-  data,
-}: ViscaMessageProps) => {
-  if (port === 0) {
-    return { status: 'OK' } as ViscaResponse;
-  }
-  return new Promise<ViscaResponse>((resolve, reject) => {
-    // console.log(JSON.stringify({ ip, port, data }));
-    const id = uuidgen.generate();
-    viscaHandlers[id] = resolve;
-    const props = {
-      id,
-      ip,
-      port,
-      data,
-    };
-    window.msgbus
-      .sendMessage<ViscaMessage, ViscaResponse>('recorder', {
-        op: 'send-visca-cmd',
-        props,
-      })
-      .then((/* result */) => {
-        return undefined; // the promise is completed with either resolve or reject so this is a no-op
-      })
-      .catch((reason) => {
-        console.log('Error sending visca command ', props);
-        showErrorDialog(reason);
-        reject(reason);
-      });
-  });
 };
 
 /**
@@ -378,14 +350,7 @@ window.Util.onNativeMessage((nativeMessage: NativeMessage) => {
     //   console.error('SYSTEM ERROR:', errorMessage);
     //   break;
     case 'visca-result':
-      {
-        const { id } = content;
-        const resolve = viscaHandlers[id];
-        if (resolve) {
-          resolve(content);
-          delete viscaHandlers[id];
-        }
-      }
+      handleViscaResult(content);
       break;
 
     case 'visca-state':

@@ -8,7 +8,36 @@ export interface Rect {
   height: number;
 }
 
+export interface BaslerSettings {
+  width: number;
+  height: number;
+  gain: number;
+  exposureUs: number;
+  autoExposure: boolean;
+  enablePTP: boolean;
+  maxFps: boolean;
+  mono: boolean;
+}
+export type BaslerLimits = Record<
+  Exclude<
+    keyof BaslerSettings,
+    'autoExposure' | 'enablePTP' | 'maxFps' | 'mono'
+  >,
+  { min: number; max: number; step: number }
+>;
+export const defaultBasler: BaslerSettings = {
+  width: 1216,
+  height: 900,
+  gain: 0,
+  exposureUs: 1000,
+  autoExposure: true,
+  enablePTP: false,
+  maxFps: false,
+  mono: false,
+};
+
 export interface RecordingProps {
+  basler?: BaslerSettings;
   recordingFolder: string;
   recordingPrefix: string;
   recordingDuration: number;
@@ -80,6 +109,7 @@ export interface PreviewRecorderMessage extends RecorderMessage {
   op: 'start-preview' | 'stop-preview';
   props?: {
     networkCamera: string;
+    basler?: BaslerSettings;
     protocol: string;
     rotation: -180 | -90 | 0 | 90;
   };
@@ -95,10 +125,21 @@ export interface GrabFrameResponse extends HandlerResponse {
 }
 
 export interface RecordingStatus extends HandlerResponse {
+  ptpStatus?: string;
+  healthSerial?: string;
+  captureSamples?: import('./CaptureHealth').CaptureSample[];
   recording: boolean;
   recordingDuration: number;
   /** A camera reader is running. */
   readerRunning: boolean;
+  reconnecting?: boolean;
+  /** Delivered video before UI sampling. Only present while previewing. */
+  preview?: {
+    width: number;
+    height: number;
+    fps: number;
+    measuredFps: number;
+  };
   /** PC time (UTC ms) the reader's last video frame arrived; 0 before the first. */
   lastFrameArrivalMilli: number;
   /** PC time (UTC ms) this status was read; 0 before the first read. */
@@ -174,6 +215,7 @@ export interface RecordingLog extends HandlerResponse {
 }
 
 export interface CameraListResponse extends HandlerResponse {
+  baslerError?: string;
   /** False until the first camera search has finished. */
   initialScanComplete: boolean;
   /** True while a requested rescan has not yet finished. */

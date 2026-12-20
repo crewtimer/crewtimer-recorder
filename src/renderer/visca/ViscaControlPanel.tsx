@@ -17,6 +17,7 @@ import {
   Typography,
 } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import TimingLine from '../recorder/TimingLine';
 import {
   sendViscaCommand,
   getCameraState,
@@ -61,10 +62,7 @@ import RangeStepper from './RangeStepper';
 import ViscaPresets from './ViscaPresets';
 import ZoomCalibration from './ZoomCalibration';
 import {
-  GuideColor,
-  guideColorValues,
   useFocusArea,
-  useGuideColor,
   useHorizon,
   useRecordingProps,
 } from '../recorder/RecorderData';
@@ -122,41 +120,6 @@ const FocusDistanceField: React.FC<{
       }}
       sx={{ width: 130 }}
     />
-  );
-};
-
-const guideColors: GuideColor[] = ['white', 'black', 'red', 'green'];
-
-/** Small colour swatches for the timing line; the selected one is ringed. */
-const GuideColorPicker: React.FC = () => {
-  const [guideColor, setGuideColor] = useGuideColor();
-  return (
-    <Box sx={{ display: 'flex', gap: 0.75 }}>
-      {guideColors.map((color) => (
-        <Tooltip key={color} title={`Timing line ${color}`}>
-          <Box
-            component="button"
-            type="button"
-            aria-label={`Timing line ${color}`}
-            aria-pressed={guideColor === color}
-            onClick={() => setGuideColor(color)}
-            sx={{
-              width: 16,
-              height: 16,
-              p: 0,
-              borderRadius: '3px',
-              cursor: 'pointer',
-              bgcolor: guideColorValues[color],
-              border: '1px solid',
-              borderColor: 'grey.500',
-              outline: guideColor === color ? '2px solid' : 'none',
-              outlineColor: 'primary.main',
-              outlineOffset: '1px',
-            }}
-          />
-        </Tooltip>
-      ))}
-    </Box>
   );
 };
 
@@ -448,7 +411,7 @@ const ViscaControlPanel: React.FC = () => {
   const [viscaState] = useViscaState();
   const [focusAreaProps, setFocusAreaProps] = useFocusArea();
   const [horizon, setHorizon] = useHorizon();
-  const [recordingProps, setRecordingProps] = useRecordingProps();
+  const [recordingProps] = useRecordingProps();
   const [viscaIP] = useViscaIP();
   const [viscaPort] = useViscaPort();
   const [cameras] = useCameraList();
@@ -932,25 +895,7 @@ const ViscaControlPanel: React.FC = () => {
         )}
         <Group label="Alignment">
           <Stack>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={!!recordingProps.showFinishGuide}
-                    onChange={() =>
-                      setRecordingProps({
-                        ...recordingProps,
-                        showFinishGuide: !recordingProps.showFinishGuide,
-                      })
-                    }
-                    size="small"
-                  />
-                }
-                label="Show timing line"
-                sx={{ m: 0 }}
-              />
-              <GuideColorPicker />
-            </Box>
+            <TimingLine />
             {!viscaEnabled && focusAssist}
             <Tooltip
               placement="left"

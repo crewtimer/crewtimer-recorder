@@ -199,6 +199,72 @@ struct FocusAreaConfig
 };
 static FocusAreaConfig focusAreaConfig;
 
+static BaslerControls readBasler(const Napi::Object &props, const std::string &protocol)
+{
+  BaslerControls controls;
+  if (protocol != "BASLER" || !props.Has("basler") || props.Get("basler").IsUndefined())
+    return controls;
+  auto value = props.Get("basler").As<Napi::Object>();
+  auto number = [&](const char *key, int low, int high) {
+    double v = value.Get(key).As<Napi::Number>().DoubleValue();
+    if (!(v >= low && v <= high) || int(v) != v)
+      throw std::invalid_argument(std::string("Invalid Basler ") + key);
+    return int(v);
+  };
+  controls.width = number("width", 8, 65536);
+  controls.height = number("height", 8, 65536);
+  if ((controls.width | controls.height) & 1)
+    throw std::invalid_argument("Basler dimensions must be even");
+  controls.gain = number("gain", -100, 100);
+  if (value.Has("mono"))
+    controls.mono = value.Get("mono").As<Napi::Boolean>().Value();
+  if (value.Has("maxFps"))
+    controls.maxFps = value.Get("maxFps").As<Napi::Boolean>().Value();
+  if (value.Has("enablePTP"))
+    controls.enablePTP = value.Get("enablePTP").As<Napi::Boolean>().Value();
+  controls.autoExposure = value.Get("autoExposure").As<Napi::Boolean>().Value();
+  controls.exposureUs = number("exposureUs", 200, 100000);
+  return controls;
+}
+
+static Napi::Object baslerRanges(Napi::Env env, const BaslerLimits &limits)
+{
+  auto range = [&](BaslerRange r) {
+    auto obj = Napi::Object::New(env);
+    obj.Set("min", r.min);
+    obj.Set("max", r.max);
+    obj.Set("step", r.step);
+    return obj;
+  };
+  auto out = Napi::Object::New(env);
+  out.Set("width", range(limits.width));
+  out.Set("height", range(limits.height));
+  out.Set("gain", range({limits.gainMin, limits.gainMax, 1}));
+  out.Set("exposureUs", range({limits.exposureMin, limits.exposureMax, 1}));
+  return out;
+}
+
+// Waiting for a camera acknowledgement must not block Electron's event loop.
+class ExposureWorker final : public Napi::AsyncWorker {
+  Napi::Promise::Deferred deferred;
+  std::shared_ptr<VideoController> controller;
+  std::string name, error;
+  BaslerControls controls;
+public:
+  ExposureWorker(Napi::Env env, std::string camera, BaslerControls value)
+      : Napi::AsyncWorker(env), deferred(Napi::Promise::Deferred::New(env)),
+        controller(videoController), name(std::move(camera)), controls(value) {}
+  Napi::Promise promise() { return deferred.Promise(); }
+  void Execute() override { error = controller->previewExposure(name, controls); }
+  void OnOK() override {
+    auto reply = Napi::Object::New(Env());
+    reply.Set("status", error.empty() ? "OK" : "Fail");
+    if (!error.empty()) reply.Set("error", error);
+    deferred.Resolve(reply);
+  }
+  void OnError(const Napi::Error& err) override { deferred.Reject(err.Value()); }
+};
+
 Napi::Object
 nativeVideoRecorder(const Napi::CallbackInfo &info)
 {
@@ -357,7 +423,7 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
       auto result = videoController->start(networkCamera, protocol, "ffmpeg", folder, prefix,
                                            interval, cropRect, guide, rotation, recordingQuality,
                                            overlapRecording, timestampCorrection100ns,
-                                           useTimecode);
+                                           useTimecode, readBasler(props, protocol));
       if (!result.empty())
       {
         std::cerr << "Error: " << result << std::endl;
@@ -399,6 +465,15 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
       }
       return ret;
     }
+    else if (op == "basler-exposure")
+    {
+      auto props = args.Get("props").As<Napi::Object>();
+      if (!props.Has("basler")) throw std::invalid_argument("Missing Basler controls");
+      auto worker = new ExposureWorker(env, getNapiStringField(props, "networkCamera"), readBasler(props, "BASLER"));
+      auto promise = worker->promise();
+      worker->Queue();
+      return promise;
+    }
     else if (op == "start-preview")
     {
       if (!args.Has("props"))
@@ -420,7 +495,9 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
             .ThrowAsJavaScriptException();
         return ret;
       }
-      auto result = videoController->startPreview(networkCamera, protocol, rotation);
+      auto result = videoController->startPreview(networkCamera, protocol, rotation, readBasler(props, protocol));
+      if (result.empty() && protocol == "BASLER")
+        ret.Set("baslerLimits", baslerRanges(env, videoController->baslerLimits()));
       if (!result.empty())
       {
         ret.Set("status", Napi::String::New(env, "Fail"));
@@ -452,7 +529,9 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
         }
         bool initialScanComplete = false;
         bool rescanInProgress = false;
-        auto cameras = videoController->getCameraList(initialScanComplete, rescanInProgress);
+        std::string baslerIssue;
+        auto cameras = videoController->getCameraList(initialScanComplete, rescanInProgress, baslerIssue);
+        if (!baslerIssue.empty()) ret.Set("baslerError", Napi::String::New(env, baslerIssue));
         ret.Set("initialScanComplete", Napi::Boolean::New(env, initialScanComplete));
         ret.Set("rescanInProgress", Napi::Boolean::New(env, rescanInProgress));
 
@@ -463,6 +542,8 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
           auto item = Napi::Object::New(env);
           item.Set("name", Napi::String::New(env, camera.name));
           item.Set("address", Napi::String::New(env, camera.address));
+          if (camera.basler)
+            item.Set("basler", Napi::Boolean::New(env, true));
           arr.Set(index++, item);
         }
 
@@ -485,6 +566,41 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
         ret.Set("status", Napi::String::New(env, "OK"));
         ret.Set("error", Napi::String::New(env, status.error));
         ret.Set("recording", Napi::Boolean::New(env, status.recording));
+        ret.Set("ptpStatus", Napi::String::New(env, status.ptpStatus));
+        if (!status.healthSerial.empty())
+        {
+          ret.Set("healthSerial", status.healthSerial);
+          auto samples = Napi::Array::New(env, status.captureSamples.size());
+          uint32_t index = 0;
+          for (const auto &s : status.captureSamples)
+          {
+            auto row = Napi::Object::New(env);
+            row.Set("timeMs", Napi::Number::New(env, static_cast<double>(s.timeMs)));
+            row.Set("monoMs", Napi::Number::New(env, static_cast<double>(s.monoMs)));
+            row.Set("seconds", Napi::Number::New(env, static_cast<double>(s.seconds)));
+            row.Set("targetFps", Napi::Number::New(env, static_cast<double>(s.targetFps)));
+            row.Set("gapMs", Napi::Number::New(env, static_cast<double>(s.gapMs)));
+            row.Set("frames", Napi::Number::New(env, static_cast<double>(s.frames)));
+            row.Set("missing", Napi::Number::New(env, static_cast<double>(s.missing)));
+            row.Set("incomplete", Napi::Number::New(env, static_cast<double>(s.incomplete)));
+            row.Set("queueDrops", Napi::Number::New(env, static_cast<double>(s.queueDrops)));
+            row.Set("disconnects", Napi::Number::New(env, static_cast<double>(s.disconnects)));
+            row.Set("resends", Napi::Number::New(env, static_cast<double>(s.resends)));
+            row.Set("underruns", Napi::Number::New(env, static_cast<double>(s.underruns)));
+            samples.Set(index++, row);
+          }
+          ret.Set("captureSamples", samples);
+        }
+        if (!status.recording && status.readerRunning && status.previewWidth > 0)
+        {
+          auto preview = Napi::Object::New(env);
+          preview.Set("width", status.previewWidth);
+          preview.Set("height", status.previewHeight);
+          preview.Set("fps", status.previewTarget);
+          preview.Set("measuredFps", status.previewFps);
+          ret.Set("preview", preview);
+        }
+        ret.Set("reconnecting", Napi::Boolean::New(env, status.reconnecting));
         ret.Set("readerRunning", Napi::Boolean::New(env, status.readerRunning));
         ret.Set("lastFrameArrivalMilli",
                 Napi::Number::New(env, static_cast<double>(status.lastFrameArrivalMilli)));
@@ -524,6 +640,31 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
       {
         ret.Set("status", Napi::String::New(env, "OK"));
       }
+      return ret;
+    }
+    else if (op == "slate-samples")
+    {
+      if (!args.Get("points").IsArray())
+        throw std::invalid_argument("Missing LED sampling points");
+      auto input = args.Get("points").As<Napi::Array>();
+      if (input.Length() != 0 && input.Length() != 16 && input.Length() != 48)
+        throw std::invalid_argument("Expected 8 or 24 LEDs");
+      std::vector<double> points;
+      for (uint32_t i = 0; i < input.Length(); ++i)
+      {
+        const double v = input.Get(i).As<Napi::Number>().DoubleValue();
+        if (!(v >= 0 && v <= 1)) throw std::invalid_argument("LED coordinate outside image");
+        points.push_back(v);
+      }
+      auto batch = videoController->slate.drain(points);
+      auto samples = Napi::Float64Array::New(env, batch.values.size());
+      std::copy(batch.values.begin(), batch.values.end(), samples.Data());
+      ret.Set("samples", samples);
+      ret.Set("epoch", batch.epoch);
+      ret.Set("missed", batch.missed);
+      ret.Set("cameraUs", double(batch.cameraUs));
+      ret.Set("pcUs", double(batch.pcUs));
+      ret.Set("ptpLocked", batch.ptpLocked);
       return ret;
     }
     else if (op == "grab-frame")

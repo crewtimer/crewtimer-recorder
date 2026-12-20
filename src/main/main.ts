@@ -9,7 +9,6 @@
  * `./src/main.js` using webpack. This gives us some performance wins.
  */
 import './dll-path';
-import os from 'os';
 import path from 'path';
 import { app, BrowserWindow, nativeTheme, screen, shell } from 'electron';
 import electronDebug from 'electron-debug';
@@ -25,6 +24,7 @@ import './msgbus/msgbus-main';
 import { stopRecorder, initRecorder } from './recorder/recorder-main';
 import { setMainWindow } from './mainWindow';
 import './util/fileops-handler';
+import { checkWindowsTime } from './util/windows-time';
 import { sendRecorderExit } from './util/status-handler';
 import { onPropertyChange } from '../renderer/store/StoreUtil';
 
@@ -50,11 +50,6 @@ const isDebug =
 
 if (isDebug) {
   electronDebug();
-}
-
-if (process.platform === 'win32') {
-  // The recorder runs in this process; keep capture and encoding ahead of other apps on a busy PC
-  os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL);
 }
 
 // Keep the previous session's log, then start a fresh one.  The native
@@ -141,6 +136,17 @@ const createWindow = async () => {
   });
 
   setMainWindow(mainWindow);
+
+  mainWindow.webContents.once('did-finish-load', () => {
+    checkWindowsTime((message) => {
+      const subsystem = 'Windows Time';
+      console.log(`Event: ${subsystem}: ${message}`);
+      mainWindow?.webContents.send('native-message', {
+        sender: 'sysevent',
+        content: { tsMilli: Date.now(), subsystem, message },
+      });
+    });
+  });
 
   mainWindow.loadURL(resolveHtmlPath('index.html'));
 

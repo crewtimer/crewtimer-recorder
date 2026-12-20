@@ -61,6 +61,7 @@ const formatMessage = (entry: RecordingLogEntry) =>
 
 const filters: { label: string; test: (e: RecordingLogEntry) => boolean }[] = [
   { label: 'All', test: () => true },
+  { label: 'Basler', test: (e) => e.subsystem === 'Basler' },
   { label: 'Errors', test: (e) => eventLevel(e) === 'Error' },
   { label: 'Warnings', test: (e) => eventLevel(e) === 'Warning' },
   {
