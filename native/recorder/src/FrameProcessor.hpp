@@ -101,7 +101,7 @@ public:
    */
   static uint64_t captureTime(const Frame &frame, bool useTimecode);
 
-  void addFrame(FramePtr frame);
+  void addFrame(FramePtr frame, int64_t baslerCandidate = INT64_MIN);
 
   /**
    * Destructor for FrameProcessor.
@@ -184,7 +184,12 @@ private:
   /// it appears in the folder just after the short file and is not reported, so Video
   /// Review does not open a file of no interest first.
   std::string heldFilename;
-  std::queue<FramePtr> frameQueue;        ///< Queue to hold the frames.
+  struct QueuedFrame
+  {
+    FramePtr frame;
+    int64_t baslerCandidate;
+  };
+  std::queue<QueuedFrame> frameQueue;
   std::mutex queueMutex;                  ///< Mutex for synchronizing access to the frame queue.
   std::condition_variable frameAvailable; ///< Condition variable to notify
                                           ///< when frames are available.

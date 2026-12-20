@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "basler/FileClock.hpp"
 #include "FrameIntervalMonitor.hpp"
 #include "FrameProcessor.hpp"
 #include "Message.hpp"
@@ -249,7 +250,7 @@ private:
     frameIntervalMonitor.reset();
     // Frame interval warnings are only for SRT sources.
     const bool checkFrameIntervals = protocol == "SRT";
-    err = videoReader->start(camera, [this, checkFrameIntervals, basler = camera.basler](FramePtr frame)
+    err = videoReader->start(camera, [this, checkFrameIntervals, basler = camera.basler, arrivals = basler_clock::ArrivalWindow{}](FramePtr frame) mutable
                              {
                                if (frame->frameType == Frame::SOURCE_DISCONNECTED && basler)
                                {
@@ -279,6 +280,16 @@ private:
                                  if (rotated)
                                    frame = rotated;
                                }
+                               // Collect during preview too. Attach the estimate at capture time,
+                               // so encoder backlog cannot move a split's sampling window.
+                               int64_t candidate = INT64_MIN;
+                               if (basler)
+                               {
+                                 if (frame->frameType == Frame::VIDEO)
+                                   candidate = arrivals.observe(frame->timestamp, frame->receivedTs100ns, frame->ptpLocked);
+                                 else
+                                   arrivals = {};
+                               }
                                slate.sample(*frame);
                                std::shared_ptr<FrameProcessor> processor;
                                {
@@ -296,7 +307,7 @@ private:
                                }
                                if (processor)
                                {
-                                 processor->addFrame(frame);
+                                 processor->addFrame(frame, candidate);
                                } });
     if (!err.empty())
     {

@@ -1,4 +1,5 @@
 #include "FrameProcessor.hpp"
+#include "basler/FileClock.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -12,6 +13,16 @@
 #include "TimingConstants.hpp"
 #include "VideoUtils.hpp"
 using namespace std::chrono;
+
+// Share pixel storage with preview but keep recording timestamps private.
+struct RecordingView final : Frame
+{
+  FramePtr source;
+  explicit RecordingView(const FramePtr &frame) : Frame(*frame), source(frame)
+  {
+    ownData = false;
+  }
+};
 
 static int16_t getTimezoneOffset()
 {
@@ -150,7 +161,7 @@ FrameProcessor::StatusInfo FrameProcessor::getStatus()
   return copy;
 }
 
-void FrameProcessor::addFrame(FramePtr video_frame)
+void FrameProcessor::addFrame(FramePtr video_frame, int64_t baslerCandidate)
 {
   {
     std::unique_lock<std::mutex> lock(queueMutex);
@@ -159,7 +170,7 @@ void FrameProcessor::addFrame(FramePtr video_frame)
       return;
     }
     lastFrame = video_frame;
-    frameQueue.push(video_frame);
+    frameQueue.push({video_frame, baslerCandidate});
   }
   // Notify after unlocking to avoid waking the worker only to contend on the lock.
   frameAvailable.notify_one();
@@ -275,6 +286,7 @@ void FrameProcessor::writeJsonSidecarFile(const std::string &path, uint64_t star
 void FrameProcessor::processFrames()
 {
   SystemEventQueue::push("fproc", "Starting frame processor");
+  basler_clock::FileClock fileClock;
   int count = 0;
   auto useEmbeddedTimestamp = true;
   lastXres = 0;
@@ -347,7 +359,8 @@ void FrameProcessor::processFrames()
     }
     while (running && !frameQueue.empty())
     {
-      auto video_frame = frameQueue.front();
+      auto video_frame = frameQueue.front().frame;
+      const auto baslerCandidate = frameQueue.front().baslerCandidate;
       frameQueue.pop();
       {
         // update frame backlog under status mutex to avoid races on statusInfo
@@ -367,6 +380,7 @@ void FrameProcessor::processFrames()
         }
         frameCount = 0;
         count = 0;
+        fileClock = {};
         rateWindowStart = 0;
         {
           std::lock_guard<std::mutex> s(statusMutex);
@@ -392,6 +406,10 @@ void FrameProcessor::processFrames()
       }
 
       lastVideoFrameTime = steady_clock::now();
+
+      const bool localBasler = baslerCandidate != INT64_MIN && !video_frame->ptpLocked;
+      if (localBasler)
+        video_frame = std::make_shared<RecordingView>(video_frame);
 
       // Take the capture time and apply the camera's correction once, before deriving
       // file metadata, sidecar timestamps, split boundaries, or encoded output.
@@ -424,6 +442,43 @@ void FrameProcessor::processFrames()
       lastSensorYres = video_frame->sensorYres ? video_frame->sensorYres : video_frame->yres;
       lastRotation = video_frame->rotation;
       lastFPS = fps;
+
+      // Decide using the current file's time base. Buffered overlap packets
+      // keep their original timestamps. Only the first new frame changes base.
+      const uint64_t cameraTs = video_frame->timestamp;
+      if (localBasler)
+        video_frame->timestamp = int64_t(cameraTs) + fileClock.correction();
+      const uint64_t decisionTs = video_frame->timestamp;
+      const uint64_t halfFrame100ns = fps > 0 ? uint64_t(5e6 / fps) : 0;
+      const bool enoughNewVideo =
+          frameCount > 0 &&
+          decisionTs + halfFrame100ns >= startTs + TimingConstants::MinimumNewVideo100ns;
+      bool splitRequested, opening;
+      int64_t priorOffset = fileClock.correction();
+      {
+        std::lock_guard<std::mutex> lock(splitMutex);
+        splitRequested = !crossings.empty() && decisionTs >= *crossings.begin();
+        opening = propChange || count == 0 ||
+                  (enoughNewVideo && frameCount % keyFrameInterval == 0 &&
+                   ((useEmbeddedTimestamp && decisionTs >= nextStartTime) || splitRequested));
+        if (opening && localBasler)
+        {
+          fileClock.anchor(cameraTs, baslerCandidate, frameCount ? lastTs : 0);
+          video_frame->timestamp = int64_t(cameraTs) + fileClock.correction();
+        }
+        processedTs = video_frame->timestamp;
+      }
+      if (opening && localBasler)
+      {
+        std::ostringstream msg;
+        msg << "Basler PC clock anchor: " << std::fixed << std::setprecision(4)
+            << std::showpos << (fileClock.correction() - priorOffset) / 1e4
+            << " ms change, " << fileClock.correction() / 1e4 << " ms from preview";
+        if (fileClock.correction() != baslerCandidate)
+          msg << " (limited to preserve increasing timestamps, requested " << baslerCandidate / 1e4 << " ms)";
+        SystemEventQueue::push("fproc", msg.str());
+        rateWindowStart = 0;
+      }
 
       float measuredFps = -1;
       int64_t clockOffset100ns = INT64_MIN;
@@ -485,24 +540,7 @@ void FrameProcessor::processFrames()
       if (!rateEvent.empty())
         SystemEventQueue::push("fproc", rateEvent);
 
-      // Timed and requested splits wait for MinimumNewVideo100ns of new video, which also
-      // keeps file names, made to the second, apart. Half a frame absorbs capture jitter.
-      const uint64_t halfFrame100ns = fps > 0 ? uint64_t(5e6 / fps) : 0;
-      const bool enoughNewVideo =
-          frameCount > 0 &&
-          video_frame->timestamp + halfFrame100ns >= startTs + TimingConstants::MinimumNewVideo100ns;
-      bool splitRequested;
-      {
-        std::lock_guard<std::mutex> lock(splitMutex);
-        processedTs = video_frame->timestamp;
-        splitRequested = !crossings.empty() && video_frame->timestamp >= *crossings.begin();
-      }
-
-      // The video review app may have trouble reading the last video frame when there is not a multiple of gop_size frames
-      // Exact cause unknown.
-      if (propChange || count == 0 ||
-          (enoughNewVideo && frameCount % keyFrameInterval == 0 &&
-           ((useEmbeddedTimestamp && video_frame->timestamp >= nextStartTime) || splitRequested)))
+      if (opening)
       {
         count++;
         if (splitRequested)
@@ -558,10 +596,10 @@ void FrameProcessor::processFrames()
           // from the new file's first frame.
           nextStartTime = ts100ns + sliceDuration100ns;
         }
-        else if (ts100ns >= nextStartTime)
+        else if (decisionTs >= nextStartTime || ts100ns >= nextStartTime)
         {
           // Keep subsequent slices on the schedule established by the last reset.
-          const uint64_t elapsedPeriods = (ts100ns - nextStartTime) / sliceDuration100ns;
+          const uint64_t elapsedPeriods = (std::max(decisionTs, ts100ns) - nextStartTime) / sliceDuration100ns;
           nextStartTime += (1 + elapsedPeriods) * sliceDuration100ns;
         }
 
@@ -699,12 +737,12 @@ void FrameProcessor::processFrames()
           uint64_t discarded = 0;
           while (!frameQueue.empty())
           {
-            if (frameQueue.front()->frameType == Frame::VIDEO) ++discarded;
+            if (frameQueue.front().frame->frameType == Frame::VIDEO) ++discarded;
             frameQueue.pop();
           }
           health->discarded += discarded;
         }
-        else frameQueue = std::queue<FramePtr>();
+        else frameQueue = {};
       }
     }
   }

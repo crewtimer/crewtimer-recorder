@@ -77,6 +77,25 @@ The Source tab also offers Max, which requests the camera's highest available ra
 
 Validate recording timestamps and clock-boundary splitting independently before relying
 on this build for event recording. The preview test does not cover either behavior.
+## Recording time without PTP lock
+
+At recording start and each actual file split, the recorder chooses the lowest
+PC arrival time minus preview timestamp from the preceding second of Basler
+frames, including the current frame. If preview just started, it uses the
+available samples. This reduces jitter but includes the minimum delivery delay
+and any PC clock error. Camera exposure timestamps determine elapsed time
+until the next split. A reconnect or clock boundary starts a fresh window.
+
+Only newly recorded frames receive the correction. Shared overlap packets
+keep their original UTC times. A backward adjustment is limited to keep the
+first new timestamp at least one microsecond after the previous frame. Any
+remaining offset is reconsidered at the next split. Forward corrections can
+create a timestamp gap. The event log reports each change and any limit.
+
+PTP-locked timestamps bypass this adjustment. Preview and live slate analysis
+continue to use the incoming reader timestamps. Use the MP4 and its sidecar
+to check corrected recording times.
+
 ## Validation mode in Nerd mode
 
 Enable Nerd mode in the menu and toggle Validation mode in the camera sidebar.

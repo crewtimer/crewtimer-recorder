@@ -32,7 +32,7 @@ async function run() {
     : [640, 20];
   assert.ok(Number.isInteger(width) && Number.isInteger(height));
   console.log('Output', folder);
-  const result = call('start-recording', {
+  const settings = {
     networkCamera: camera.name,
     protocol: 'BASLER',
     rotation: 90,
@@ -53,7 +53,10 @@ async function run() {
     guide: { pt1: 0, pt2: 0 },
     recordingQuality: 80,
     overlapRecording: true,
-  });
+  };
+  assert.equal(call('start-preview', settings).status, 'OK');
+  await wait(1200);
+  const result = call('start-recording', settings);
   assert.equal(result.status, 'OK', JSON.stringify(result));
   try {
     await wait(3300);
@@ -66,10 +69,12 @@ async function run() {
     console.log('After split', JSON.stringify(call('recording-status')));
   } finally {
     call('stop-recording');
+    call('stop-preview');
   }
   const files = fs.readdirSync(folder).filter((name) => name.endsWith('.mp4'));
   assert.ok(files.length >= 2, JSON.stringify(files));
-  for (const name of files) {
+  let previous;
+  for (const name of files.sort()) {
     const args = [
       '-v',
       'error',
@@ -92,6 +97,30 @@ async function run() {
     assert.equal(Number(video.nb_read_frames), packets.length);
     for (let i = 1; i < packets.length; i++)
       assert.ok(+packets[i].pts_time > +packets[i - 1].pts_time);
+    const metadata = JSON.parse(
+      fs.readFileSync(
+        path.join(folder, name.replace(/\.mp4$/, '.json')),
+        'utf8',
+      ),
+    ).file;
+    assert.equal(metadata.numFrames, packets.length);
+    const epoch = Math.round(Number(metadata.startTs) * 1e6);
+    const times = packets.map(
+      (p) => epoch + Math.round(Number(p.pts_time) * 1e6),
+    );
+    if (previous) {
+      // Files share packets. Absolute times reconstructed from independently
+      // rounded sidecars and microsecond PTS must agree to one MP4 tick.
+      const first = previous.findIndex((ts) => Math.abs(ts - times[0]) <= 1);
+      assert.ok(first >= 0, 'missing overlap at ' + name);
+      const shared = previous.slice(first);
+      assert.ok(shared.length > 1 && shared.length <= times.length);
+      shared.forEach((ts, i) =>
+        assert.ok(Math.abs(ts - times[i]) <= 1, 'overlap UTC mismatch at ' + i),
+      );
+      console.log('Verified overlap', shared.length);
+    }
+    previous = times;
     console.log('Verified', name, video, 'last packet', packets.at(-1));
   }
 }

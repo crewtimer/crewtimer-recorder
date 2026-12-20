@@ -1,4 +1,5 @@
 #include "nts_capture.hpp"
+#include "FileClock.hpp"
 using namespace nts;
 int main() {
     if (legacyEstimate(2) != 10 || legacyEstimate(20) != 20 ||
@@ -7,6 +8,25 @@ int main() {
         megabitsPerSecond(500000, 0.5) != 8 ||
         megabitsPerSecond(1, 0) != 0) return 12;
     constexpr Tick base = 1'800'000'000LL * second;
+    // All recording offsets use 100 ns ticks, relative to preview.
+    basler_clock::ArrivalWindow arrivals;
+    basler_clock::FileClock file;
+    const auto t0 = base / 100;
+    if (arrivals.observe(t0, t0 + 300, false) != 300) return 24;
+    if (arrivals.observe(t0+1, t0+101, false) != 100) return 25;
+    auto startOffset = arrivals.observe(t0+2, t0+902, false);
+    if (startOffset != 100) return 26;
+    file.anchor(t0+2, startOffset, 0);
+    auto later = arrivals.observe(t0+10000001, t0+10000201, false);
+    if (later != 200 || file.correction() != 100) return 27;
+    file.anchor(t0+10000001, later, t0+9900000);
+    if (file.correction() != 200) return 28;
+    // A PC step must not create a duplicate or decreasing microsecond PTS.
+    file.anchor(t0+20000000, -300000, t0+19990000);
+    if (file.correction() != -9990) return 29;
+    if (arrivals.observe(t0+20000000, t0, true) != INT64_MIN) return 30;
+    if (arrivals.observe(t0+20000001, t0+20000701, false) != 700) return 31;
+    if (arrivals.observe(t0, t0+900, false) != 900) return 32;
     // An unreadable chunk must not send zero into the time mapper or
     // lose the gap before the next valid frame.
     Timeline interrupted;
