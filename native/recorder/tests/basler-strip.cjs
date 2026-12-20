@@ -53,26 +53,60 @@ async function run() {
     guide: { pt1: 0, pt2: 0 },
     recordingQuality: 80,
     overlapRecording: true,
+    // Force a visible difference between preview and recording in the emulator.
+    timestampCorrection100ns: serial ? 0 : -79409,
   };
   assert.equal(call('start-preview', settings).status, 'OK');
+  const points = Array.from({ length: 24 }, (_, i) => [
+    0.5,
+    (i + 1) / 25,
+  ]).flat();
+  const drain = () =>
+    addon.nativeVideoRecorder({ op: 'slate-samples', points });
+  drain();
   await wait(1200);
+  const preview = drain();
+  assert.ok(preview.samples.length);
   const result = call('start-recording', settings);
+  const sampled = [];
+  let recordingEpoch;
+  async function collect(ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await wait(200);
+      const batch = drain();
+      assert.notEqual(batch.epoch, preview.epoch);
+      recordingEpoch = batch.epoch;
+      if (!batch.samples.length) continue;
+      const times = [];
+      for (let i = 0; i < batch.samples.length; i += 25)
+        times.push(batch.samples[i]);
+      assert.ok(times.includes(batch.cameraUs));
+      sampled.push(...times);
+    }
+  }
   assert.equal(result.status, 'OK', JSON.stringify(result));
   try {
-    await wait(3300);
+    await collect(3300);
     console.log('Before split', JSON.stringify(call('recording-status')));
     console.log(
       'Split',
       JSON.stringify(call('split-video', { tsMilli: Date.now() })),
     );
-    await wait(3200);
+    await collect(3200);
     console.log('After split', JSON.stringify(call('recording-status')));
   } finally {
     call('stop-recording');
+    drain();
+    await wait(350);
+    const resumed = drain();
     call('stop-preview');
+    assert.notEqual(resumed.epoch, recordingEpoch);
+    assert.ok(resumed.samples.length);
   }
   const files = fs.readdirSync(folder).filter((name) => name.endsWith('.mp4'));
   assert.ok(files.length >= 2, JSON.stringify(files));
+  const encoded = new Set();
   let previous;
   for (const name of files.sort()) {
     const args = [
@@ -81,7 +115,7 @@ async function run() {
       '-select_streams',
       'v:0',
       '-show_entries',
-      'stream=width,height,nb_read_frames:packet=pts_time,duration_time',
+      'stream=width,height,nb_read_frames:packet=pts_time,duration_time:format_tags=com.crewtimer.first_utc_us',
       '-count_frames',
       '-of',
       'json',
@@ -89,6 +123,7 @@ async function run() {
     ];
     const {
       streams: [video],
+      format,
       packets,
     } = JSON.parse(execFileSync('ffprobe', args, { maxBuffer: 8000000 }));
     assert.equal(video.width, height);
@@ -104,7 +139,10 @@ async function run() {
       ),
     ).file;
     assert.equal(metadata.numFrames, packets.length);
-    const epoch = Math.round(Number(metadata.startTs) * 1e6);
+    const epoch = Number(format.tags['com.crewtimer.first_utc_us']);
+    assert.ok(
+      Math.abs(epoch - Math.round(Number(metadata.startTs) * 1e6)) <= 1,
+    );
     const times = packets.map(
       (p) => epoch + Math.round(Number(p.pts_time) * 1e6),
     );
@@ -120,9 +158,15 @@ async function run() {
       );
       console.log('Verified overlap', shared.length);
     }
+    times.forEach((t) => encoded.add(t));
     previous = times;
     console.log('Verified', name, video, 'last packet', packets.at(-1));
   }
+  assert.ok(sampled.length > encoded.size * 0.8);
+  assert.equal(new Set(sampled).size, sampled.length);
+  for (const ts of sampled)
+    assert.ok(encoded.has(ts), 'Missing slate UTC in MP4: ' + ts);
+  console.log('Verified slate UTC', sampled.length, 'of', encoded.size);
 }
 run()
   .catch((err) => {

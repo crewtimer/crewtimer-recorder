@@ -381,6 +381,12 @@ public:
     return openMuxer(outputs.back());
   }
 
+  uint64_t recordedTimeUs(uint64_t timestamp) const override
+  {
+    // The MP4 stores the rounded UTC origin and relative PTS separately.
+    return (firstTimestamp100ns + 5) / 10 + toPts(timestamp);
+  }
+
   std::string writeVideoFrame(FramePtr video_frame)
   {
     const std::string closedErr = reportClosedFiles();

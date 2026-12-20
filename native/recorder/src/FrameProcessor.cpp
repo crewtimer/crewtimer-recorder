@@ -53,12 +53,14 @@ FrameProcessor::FrameProcessor(const std::string directory,
                                std::shared_ptr<VideoRecorder> videoRecorder,
                                int durationSecs, FRectangle cropArea,
                                Guide guide, bool overlap,
-                               int64_t timestampCorrection100ns, bool useTimecode)
+                               int64_t timestampCorrection100ns, bool useTimecode,
+                               SlateSampler *recordingSlate)
     : directory(directory), prefix(prefix), cropArea(cropArea),
       pxCropArea(Rectangle(0, 0, 0, 0)), guide(guide),
       videoRecorder(videoRecorder),
       overlap(overlap && videoRecorder->supportsSplit()),
       timestampCorrection100ns(timestampCorrection100ns), useTimecode(useTimecode),
+      recordingSlate(recordingSlate),
       durationSecs(durationSecs), running(true),
       processThread(&FrameProcessor::processFrames, this)
 {
@@ -724,6 +726,9 @@ void FrameProcessor::processFrames()
         running = false;
         break;
       }
+      // Keep LED coordinates in the rotated preview, even for cropped recordings.
+      if (recordingSlate)
+        recordingSlate->sample(*video_frame, videoRecorder->recordedTimeUs(cropped->timestamp));
       lastTs = video_frame->timestamp;
       frameCount++;
 

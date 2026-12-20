@@ -24,6 +24,8 @@ public:
                                       std::string filename, int width,
                                       int height, float fps, uint64_t timestamp) = 0;
   virtual std::string writeVideoFrame(FramePtr frame) = 0;
+  // UTC of the accepted frame at the precision used by the output file.
+  virtual uint64_t recordedTimeUs(uint64_t timestamp) const { return timestamp / 10; }
   virtual std::string stop() = 0;
   virtual int getKeyFrameInterval()
   {

@@ -13,6 +13,7 @@
 #include "VideoRecorder.hpp"
 #include "VideoUtils.hpp"
 #include "CaptureHealth.hpp"
+#include "SlateSampler.hpp"
 
 /**
  * Class responsible for processing video frames.
@@ -92,7 +93,8 @@ public:
   FrameProcessor(const std::string directory, const std::string prefix,
                  std::shared_ptr<VideoRecorder> videoRecorder, int durationSecs,
                  FRectangle cropArea, Guide guide, bool overlap = false,
-                 int64_t timestampCorrection100ns = 0, bool useTimecode = false);
+                 int64_t timestampCorrection100ns = 0, bool useTimecode = false,
+                 SlateSampler *recordingSlate = nullptr);
 
   /**
    * @brief The time a frame was captured: its timecode when useTimecode is set and the
@@ -164,6 +166,7 @@ private:
   // Frame times come from the camera's timecode (its capture time) instead of its
   // timestamp (when it handed the frame to NDI), while the timecode is usable.
   const bool useTimecode;
+  SlateSampler *const recordingSlate;
   bool timecodeInUse = true;
   uint64_t durationSecs;
   uint64_t nextStartTime = 0;

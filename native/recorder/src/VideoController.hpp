@@ -290,7 +290,6 @@ private:
                                  else
                                    arrivals = {};
                                }
-                               slate.sample(*frame);
                                std::shared_ptr<FrameProcessor> processor;
                                {
                                  std::lock_guard<std::mutex> lock(frameSinkMutex);
@@ -305,6 +304,8 @@ private:
                                  }
                                  processor = frameProcessor;
                                }
+                               if (!basler || !processor || frame->frameType != Frame::VIDEO)
+                                 slate.sample(*frame);
                                if (processor)
                                {
                                  processor->addFrame(frame, candidate);
@@ -667,7 +668,7 @@ public:
     const bool timecode = useTimecode && protocol == "NDI";
     auto processor = std::shared_ptr<FrameProcessor>(new FrameProcessor(
         dir, prefix, videoRecorder, interval, cropArea, guide, overlapRecording,
-        timestampCorrection100ns, timecode));
+        timestampCorrection100ns, timecode, camera.basler ? &slate : nullptr));
     if (timecode)
     {
       SystemEventQueue::push("VID", "Frame times from the camera timecode.");
@@ -682,6 +683,7 @@ public:
     {
       std::lock_guard<std::mutex> lock(frameSinkMutex);
       if (camera.basler) processor->health = healthFor(camera.address);
+      slate.setRecording(camera.basler);
       frameProcessor = processor;
     }
 
@@ -691,6 +693,7 @@ public:
       {
         std::lock_guard<std::mutex> lock(frameSinkMutex);
         frameProcessor = nullptr;
+        slate.setRecording(false);
       }
       processor->stop();
       videoRecorder->stop();
@@ -704,6 +707,7 @@ public:
       {
         std::lock_guard<std::mutex> lock(frameSinkMutex);
         frameProcessor = nullptr;
+        slate.setRecording(false);
       }
       processor->stop();
       videoRecorder->stop();
@@ -726,6 +730,7 @@ public:
       std::lock_guard<std::mutex> lock(frameSinkMutex);
       processor = frameProcessor;
       frameProcessor = nullptr;
+      slate.setRecording(false);
     }
     if (!processor)
     {

@@ -92,9 +92,10 @@ first new timestamp at least one microsecond after the previous frame. Any
 remaining offset is reconsidered at the next split. Forward corrections can
 create a timestamp gap. The event log reports each change and any limit.
 
-PTP-locked timestamps bypass this adjustment. Preview and live slate analysis
-continue to use the incoming reader timestamps. Use the MP4 and its sidecar
-to check corrected recording times.
+PTP-locked timestamps bypass this adjustment. During Basler recording, Nerd mode
+and its CSV use the corrected frame times, with the same UTC origin and relative
+PTS rounding as the MP4. Preview uses the incoming reader times. Switching
+between the two starts a fresh validation segment.
 
 ## Validation mode in Nerd mode
 
@@ -125,7 +126,7 @@ Geometry is in the rotated, uncropped image. The NTS default corresponds to the
   It cannot detect whole-second errors or confirm GNSS lock. Use 1–5000 µs.
   This is a live estimate, without the Python script's multi-minute smoothing.
 
-Positive offsets mean the incoming timestamp is late relative to exposure start.
+Positive offsets mean the measured timestamp is late relative to exposure start.
 The median and standard deviation cover up to 10 seconds of valid frame fits.
 The chart shows the last 60 seconds. Export full CSV includes all interval
 summaries in memory plus the current partial interval. Clock jumps, stream
@@ -135,10 +136,10 @@ the panel. The 95% spread is the 95th percentile of absolute distances from the
 10-second median (at least 20 accepted frames). It measures repeatability,
 including camera jitter. It cannot detect fixed bias. The LED count reports
 timing channels with brightness variation of at least 10 levels over four seconds.
-PTP state is independent of the optical measurement. The sampler counts only
-frames delivered by the reader. Sampler misses are distinct from camera drops.
-No timestamp corrections are applied. The test measures incoming frames, so use
-the offline decoder to verify encoded output and MP4 timing separately.
+PTP state is independent of the optical measurement. During Basler recording, the sampler
+uses frames accepted by the encoder and reads LED levels from the rotated image
+before cropping. Overlapping frames are sampled once. Sampler misses are distinct
+from camera drops. Use the offline decoder to verify the saved video separately.
 
 The desktop and native recorder must be built together. The sampler uses a
 bounded buffer of LED brightness values, ignores the preview refresh rate and

@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-// Sample the original luma planes after rotation, before JPEG or video encoding.
+// Sample the original luma planes after rotation, using the timestamp of the selected stream.
 // Collect only the LED averages. A slow or closed UI must never stall acquisition.
 class SlateSampler {
 public:
@@ -28,7 +28,7 @@ private:
   unsigned epoch = 0;
   int width = 0, height = 0;
   uint64_t camera = 0, pc = 0;
-  bool locked = false;
+  bool locked = false, recording = false;
   static constexpr size_t capacity = 4096;
 public:
   Batch drain(const std::vector<double>& next) {
@@ -59,7 +59,17 @@ public:
     ++epoch;
   }
 
-  void sample(const Frame& f) {
+  // Reject late callbacks from the previous producer at start and stop.
+  void setRecording(bool next) {
+    std::lock_guard<std::mutex> guard(mutex);
+    if (recording == next) return;
+    recording = next;
+    values.clear();
+    missed = 0;
+    ++epoch;
+  }
+
+  void sample(const Frame& f, uint64_t recordedUs = 0) {
     if (!active) return;
     if (f.frameType != Frame::VIDEO) {
       reset();
@@ -67,6 +77,8 @@ public:
     }
     std::unique_lock<std::mutex> guard(mutex, std::try_to_lock);
     if (!guard) { ++missed; return; }
+    if (recording != (recordedUs != 0)) return;
+    const auto timestamp = recordedUs ? recordedUs * 10 : f.timestamp;
     if (points.empty() || Clock::now() >= expires) { active = false; return; }
     if (width != f.xres || height != f.yres || locked != f.ptpLocked) {
       locked = f.ptpLocked;
@@ -75,7 +87,7 @@ public:
       values.clear();
       ++epoch;
     }
-    if (!f.timestamp || !f.data || width <= 0 || height <= 0 ||
+    if (!timestamp || !f.data || width <= 0 || height <= 0 ||
         values.size() >= capacity * (1 + points.size()/2)) {
       ++missed;
       return;
@@ -83,11 +95,11 @@ public:
     // The epoch fits exactly at microsecond resolution, unlike 100 ns in JS.
     // Pick a matched pair with the least delivery delay in each batch.
     if (values.empty() || (f.receivedTs100ns && (!pc ||
-        int64_t(f.receivedTs100ns) - int64_t(f.timestamp) < int64_t(pc) - int64_t(camera)))) {
-      camera = f.timestamp;
+        int64_t(f.receivedTs100ns) - int64_t(timestamp) < int64_t(pc) - int64_t(camera)))) {
+      camera = timestamp;
       pc = f.receivedTs100ns;
     }
-    values.push_back(double(f.timestamp / 10));
+    values.push_back(double(timestamp / 10));
     const double dx = (points[2]-points[0])*width, dy = (points[3]-points[1])*height;
     const double pitch = std::hypot(dx, dy) * (points.size()==48 ? 4.0/7 : 1.0);
     const int radius = std::clamp(int(pitch * 0.26), 1, 12);
