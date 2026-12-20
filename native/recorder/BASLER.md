@@ -7,13 +7,12 @@ converts BGR to planar I420 for the existing CrewTimer preview pipeline.
 ## Windows development build
 
 Use a checkout with the normal CrewTimer dependencies already installed, the pylon C++ SDK
-and its x64 runtime on PATH. Run from the repository root in PowerShell.
+and its installed x64 runtime. Run from the repository root in PowerShell.
 
 ~~~powershell
 $env:GYP_DEFINES = 'enable_basler=1'
 Push-Location native/recorder
-node node_modules/node-gyp/bin/node-gyp.js configure
-node node_modules/node-gyp/bin/node-gyp.js build
+node node_modules/node-gyp/bin/node-gyp.js rebuild
 Pop-Location
 $env:PATH = "$PWD\native\recorder\lib;$env:PATH"
 node native/recorder/tests/basler-preview.cjs
@@ -26,10 +25,18 @@ advancing timestamps, stop, and restart with 90-degree rotation. Neither records
 After a successful test, close the development app before updating its installed addon.
 
 ~~~powershell
-Copy-Item native/recorder/build/Release/crewtimer_video_recorder.node release/app/node_modules/crewtimer_video_recorder/build/Release/
+Copy-Item native/recorder/build/Release/crewtimer_video_recorder.node,native/recorder/build/Release/crewtimer_basler.dll release/app/node_modules/crewtimer_video_recorder/build/Release/
 ~~~
 
-The default Windows package does not bundle pylon. For a Basler build, install the matching x64 pylon runtime on the target PC.
+## Deployment
+
+An adapter-enabled build works for NDI and SRT users without pylon. Basler users install the matching Basler runtime and camera transport separately. The SDK is only needed on the build machine. This branch was tested with pylon 8 on Windows x64 (PylonBase_v12 and PylonUtility_v12). Include GigE support for network cameras.
+
+Ship the recorder module and the CrewTimer adapter from the same build together in build/Release. The Windows adapter is crewtimer_basler.dll. On macOS it is crewtimer_basler.dylib and uses the installed pylon framework in /Library/Frameworks. Do not copy Basler runtime libraries or drivers into the application. The native prebuild file filter includes both CrewTimer binaries and Electron unpacks them side by side.
+
+On Windows the adapter loader checks %ProgramFiles%\Basler\pylon\Runtime\x64 first, then %ProgramFiles%\Basler\pylon 8\Runtime\x64. For a custom installation set CREWTIMER_PYLON_RUNTIME to the absolute runtime directory before starting CrewTimer. Restart after installing or changing the runtime. A missing adapter or runtime is cached until restart. Discovery still returns other cameras and reports baslerError for a selected Basler source.
+
+With the SDK installed, run node native/recorder/tests/basler-runtime.cjs after the Windows build to check missing adapter, unavailable runtime and emulator discovery in separate processes. The test does not change the installed runtime.
 
 Run the app normally and select the Basler model and serial in the camera picker. The
 protocol follows the selected camera. A normal install can replace the local addon.

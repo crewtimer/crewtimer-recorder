@@ -5,6 +5,7 @@ import { showErrorDialog } from '../components/ErrorDialog';
 import { useIsRecording, useRecordingProps } from './RecorderData';
 import { useViscaIP } from '../visca/ViscaState';
 
+export const [useBaslerError, setBaslerError] = UseDatum('');
 export const [useCameraList, setCameraList] = UseDatum<
   { name: string; address: string; basler?: boolean }[]
 >([]);
@@ -23,6 +24,7 @@ export const refreshCameraList = (rescan = false) =>
   queryCameraList(rescan)
     .then((result) => {
       setCameraList(result?.cameras || []);
+      setBaslerError(result?.baslerError ?? '');
       // Treat errors as complete so the UI never waits on a search that
       // won't report back.
       if (result?.status !== 'OK' || result.initialScanComplete) {

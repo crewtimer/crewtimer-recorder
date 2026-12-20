@@ -1,5 +1,7 @@
 #include "nts_capture.hpp"
 #include <algorithm>
+#include <cstdio>
+#include <vector>
 #include <pylon/PylonIncludes.h>
 #include <pylon/BaslerUniversalInstantCamera.h>
 #include <chrono>
@@ -78,20 +80,27 @@ static bool simulated(const CDeviceInfo& info) {
     return info.GetDeviceClass() == "BaslerCamEmu";
 }
 
-std::vector<Device> discover() try {
-    PylonAutoInitTerm runtime;
-    DeviceInfoList_t devices;
-    CTlFactory::GetInstance().EnumerateDevices(devices);
-    std::vector<Device> list;
-    for (const auto& d : devices)
-        list.push_back({d.GetSerialNumber().c_str(), d.GetModelName().c_str(), simulated(d)});
-    return list;
-} catch (const GenericException& e) {
-    throw std::runtime_error(e.what());
+// Translate errors before returning to a potentially different C runtime.
+template<class F>
+static void guard(Result* out, F fn) noexcept {
+    try { fn(); }
+    catch (const GenericException& e) { std::snprintf(out->error, sizeof out->error, "%s", e.GetDescription()); }
+    catch (const std::exception& e) { std::snprintf(out->error, sizeof out->error, "%s", e.what()); }
+    catch (...) { std::snprintf(out->error, sizeof out->error, "Unknown pylon error"); }
+}
+
+static void discover(void* ctx, Found found, Result* result) noexcept {
+    guard(result, [&] {
+        PylonAutoInitTerm runtime;
+        DeviceInfoList_t devices;
+        CTlFactory::GetInstance().EnumerateDevices(devices);
+        for (const auto& d : devices)
+            found(ctx, d.GetSerialNumber().c_str(), d.GetModelName().c_str(), simulated(d));
+    });
 }
 
 static void readBandwidth(Camera& camera, Throughput& rate) {
-    rate.cameraMbps.reset();
+    rate.cameraMbps = -1;
     rate.source = "";
     try {
         auto read = [&](auto& node, const char* source) {
@@ -149,10 +158,9 @@ static double configureExposure(Camera& c, const Settings& s) {
     return c.AcquisitionFrameRate.IsReadable() ? c.AcquisitionFrameRate.GetValue() : 0;
 }
 
-static void applyExposure(Camera& camera, Settings& s, Stats& stats, ExposureRequest& request) {
+static void applyExposure(Camera& camera, Settings& s, Stats& stats, const BaslerControls& next, const CaptureHooks& hooks) {
     // Only the grab thread touches pylon. A rejected setting must not end capture.
     try {
-        const auto& next = request.controls;
         if (!s.emulator && s.gain != next.gain) {
             camera.Gain.SetValue(next.gain);
             s.gain = next.gain;
@@ -167,15 +175,15 @@ static void applyExposure(Camera& camera, Settings& s, Stats& stats, ExposureReq
             s.autoExposure = updated.autoExposure;
             s.exposureUs = updated.exposureUs;
         }
-        request.result.set_value("");
+        hooks.exposureResult(hooks.ctx, "");
     } catch (const GenericException& ex) {
-        request.result.set_value(ex.GetDescription());
+        hooks.exposureResult(hooks.ctx, ex.GetDescription());
     } catch (const std::exception& ex) {
-        request.result.set_value(ex.what());
+        hooks.exposureResult(hooks.ctx, ex.what());
     }
 }
 
-static double configure(Camera& c, const Settings& s, Stats& stats) {
+static double configure(Camera& c, const Settings& s, Stats& stats, const CaptureHooks& hooks) {
     c.AcquisitionMode.SetValue(AcquisitionMode_Continuous);
     c.TriggerMode.TrySetValue(TriggerMode_Off);
     c.PixelFormat.SetValue(s.mono ? PixelFormat_Mono8 : PixelFormat_BayerRG8);
@@ -205,14 +213,14 @@ static double configure(Camera& c, const Settings& s, Stats& stats) {
     // Release the previous rate before querying the new ROI and exposure limits.
     c.AcquisitionFrameRateEnable.TrySetValue(false);
     c.ExposureAuto.TrySetValue(ExposureAuto_Off);
-    if (s.reportLimits && !s.emulator) {
+    if (!s.emulator) {
         c.GainAuto.TrySetValue(GainAuto_Off);
         limits.gainMin = int(std::ceil(c.Gain.GetMin()));
         limits.gainMax = int(std::floor(c.Gain.GetMax()));
         limits.exposureMin = std::max(200, int(std::ceil(c.ExposureTime.GetMin())));
         limits.exposureMax = int(std::min(100000.0, std::floor(c.ExposureTime.GetMax())));
     }
-    if (s.reportLimits) s.reportLimits(limits);
+    hooks.limits(hooks.ctx, &limits);
     if (s.gain || s.autoExposure) {
         c.GainAuto.TrySetValue(GainAuto_Off);
         if (c.GainAuto.IsReadable() && c.GainAuto.GetValue() != GainAuto_Off)
@@ -239,8 +247,7 @@ static double configure(Camera& c, const Settings& s, Stats& stats) {
     return configureExposure(c, s);
 }
 
-Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
-              std::function<void(const Image&)> consume, std::function<void()> ready) try {
+static Stats runCapture(const std::string& serial, Settings& s, const CaptureHooks& hooks) {
     if ((!s.emulator && serial.empty()) || s.width < 8 || s.height < 8 ||
         !std::isfinite(s.fps) || s.fps <= 0 || s.fps > (s.mono ? 1500 : 115) ||
         !std::isfinite(s.exposureUs) || s.exposureUs <= 0 || (s.emulator && s.enablePTP) ||
@@ -265,7 +272,7 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
         trial->apply(s);
     }
     Stats stats;
-    stats.resultingFps = configure(camera, s, stats);
+    stats.resultingFps = configure(camera, s, stats, hooks);
     const bool latest = s.grabProfile != GrabProfile::OneByOne;
     const bool reference = s.grabProfile == GrabProfile::Reference;
     if (latest) {
@@ -278,9 +285,6 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
     converter.OutputPixelFormat = PixelType_BGR8packed;
     Timeline timeline(s.enablePTP);
     uint64_t previous = 0;
-    if (s.beforeGrab)
-        s.beforeGrab(int(camera.Width.GetValue()), int(camera.Height.GetValue()),
-                     stats.resultingFps > 0 ? stats.resultingFps : s.fps);
     camera.StartGrabbing(latest ? GrabStrategy_LatestImages : GrabStrategy_OneByOne,
                          GrabLoop_ProvidedByUser);
     if (trial) {
@@ -297,7 +301,7 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
     stats.buffers = camera.MaxNumBuffer.GetValue();
     stats.queued = camera.MaxNumQueuedBuffer.GetValue();
     stats.outputQueue = camera.OutputQueueSize.GetValue();
-    if (ready) ready();
+    hooks.ready(hooks.ctx);
     int64_t firstUs = 0, worstUs = 0, totalUs = 0, slow = 0, firstError = 0;
     auto poll = steady_clock::now();
     auto last = poll;
@@ -333,7 +337,7 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
     int64_t healthResent = 0, healthUnderruns = 0;
     Tick previousRaw = 0;
     auto reportHealth = [&](steady_clock::time_point at) {
-        if (!s.health || at - sampleStart < seconds(1)) return;
+        if (at - sampleStart < seconds(1)) return;
         sampleHealth.seconds = duration<double>(at - sampleStart).count();
         sampleHealth.targetFps = stats.resultingFps;
         if (!s.emulator) {
@@ -341,18 +345,18 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
             sampleHealth.resends = delta(stream.Statistic_Resend_Packet_Count, healthResent);
             sampleHealth.underruns = delta(stream.Statistic_Buffer_Underrun_Count, healthUnderruns);
         }
-        s.health->publish(sampleHealth);
+        hooks.health(hooks.ctx, &sampleHealth);
         sampleHealth = {};
         sampleStart = at;
     };
     double pixels = 0;
-    while (!stop.stop_requested()) {
-        if (s.takeExposure) {
-            if (auto request = s.takeExposure()) applyExposure(camera, s, stats, *request);
-        }
+    std::vector<uint8_t> bgr;
+    while (!hooks.stopped(hooks.ctx)) {
+        BaslerControls next;
+        if (hooks.takeExposure(hooks.ctx, &next)) applyExposure(camera, s, stats, next, hooks);
         CBaslerUniversalGrabResultPtr frame;
         if (!camera.RetrieveResult(200, frame, TimeoutHandling_Return)) {
-            if (stop.stop_requested()) break;
+            if (hooks.stopped(hooks.ctx)) break;
             reportHealth(steady_clock::now());
             if (camera.IsCameraDeviceRemoved())
                 throw std::runtime_error("pylon reported camera removal. Check power and Ethernet.");
@@ -415,7 +419,7 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
             totalBytes += bytes;
             windowBytes += bytes;
             ++windowFrames;
-            if (s.onThroughput && now-window >= seconds(5)) {
+            if (now-window >= seconds(5)) {
                 Throughput sample;
                 rates(sample, windowFrames, stats.failed-priorErrors, windowBytes,
                       duration<double>(now-window).count(), pixels);
@@ -434,7 +438,7 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
                     }
                 }
                 priorErrors = stats.failed;
-                s.onThroughput(sample);
+                hooks.throughput(hooks.ctx, &sample);
                 windowBytes = 0;
                 window = now;
             }
@@ -464,13 +468,14 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
         previousRaw = raw;
         stats.locked = stamp.locked;
         stats.boundaries += stamp.boundary;
-        consume({int(frame->GetWidth()), int(frame->GetHeight()), received/100, stamp, raw, id,
-                 stats.resultingFps > 0 ? stats.resultingFps : s.fps,
-                 [&](uint8_t* dst) {
-                     converter.Convert(dst, size_t(frame->GetWidth())*frame->GetHeight()*3, frame->GetBuffer(),
-                                       frame->GetImageSize(), frame->GetPixelType(), frame->GetWidth(),
-                                       frame->GetHeight(), frame->GetPaddingX(), ImageOrientation_TopDown);
-                 }, times});
+        const int w = int(frame->GetWidth()), h = int(frame->GetHeight());
+        const size_t bytes = size_t(w) * h * 3;
+        bgr.resize(bytes + 64); // SIMD padding for swscale in the recorder.
+        converter.Convert(bgr.data(), bytes, frame->GetBuffer(), frame->GetImageSize(),
+                          frame->GetPixelType(), w, h, frame->GetPaddingX(), ImageOrientation_TopDown);
+        const FrameView view{w, h, received/100, stamp,
+                             stats.resultingFps > 0 ? stats.resultingFps : s.fps, bgr.data()};
+        if (!hooks.frame(hooks.ctx, &view)) break;
         if (trial) {
             auto elapsed = duration_cast<microseconds>(steady_clock::now()-now).count();
             if (!stats.frames) firstUs = elapsed;
@@ -514,7 +519,41 @@ Stats capture(const std::string& serial, Settings& s, std::stop_token stop,
     if (trial) trial->restore();
     camera.Close();
     return stats;
-} catch (const GenericException& e) {
-    throw std::runtime_error(e.what());
 }
+
+static void capture(const char* serial, const BaslerControls* controls, bool emulator,
+                    const CaptureHooks* hooks, Result* result) noexcept {
+    guard(result, [&] {
+        Settings s;
+        s.width = controls->width;
+        s.height = controls->height;
+        s.fps = 115;
+        s.mono = controls->mono;
+        s.maxFps = controls->maxFps;
+        s.exposureUs = controls->exposureUs;
+        s.enablePTP = controls->enablePTP;
+        s.emulator = emulator;
+        if (!emulator) {
+            s.autoExposure = controls->autoExposure;
+            s.gain = controls->gain;
+            s.delayTicks = 0;
+            s.performanceReserve = true;
+            s.packetBytes = 1500;
+            s.inspectTransport = true;
+        }
+        auto stats = runCapture(serial, s, *hooks);
+        result->frames = stats.frames;
+        result->failed = stats.failed;
+    });
+}
+}
+
+#ifdef _WIN32
+#define CT_EXPORT __declspec(dllexport)
+#else
+#define CT_EXPORT __attribute__((visibility("default")))
+#endif
+extern "C" CT_EXPORT const nts::Adapter* crewTimerBaslerV1() noexcept {
+    static const nts::Adapter api{nts::discover, nts::capture};
+    return &api;
 }

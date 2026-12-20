@@ -215,6 +215,7 @@ export interface RecordingLog extends HandlerResponse {
 }
 
 export interface CameraListResponse extends HandlerResponse {
+  baslerError?: string;
   /** False until the first camera search has finished. */
   initialScanComplete: boolean;
   /** True while a requested rescan has not yet finished. */

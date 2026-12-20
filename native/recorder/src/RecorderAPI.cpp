@@ -529,7 +529,9 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
         }
         bool initialScanComplete = false;
         bool rescanInProgress = false;
-        auto cameras = videoController->getCameraList(initialScanComplete, rescanInProgress);
+        std::string baslerIssue;
+        auto cameras = videoController->getCameraList(initialScanComplete, rescanInProgress, baslerIssue);
+        if (!baslerIssue.empty()) ret.Set("baslerError", Napi::String::New(env, baslerIssue));
         ret.Set("initialScanComplete", Napi::Boolean::New(env, initialScanComplete));
         ret.Set("rescanInProgress", Napi::Boolean::New(env, rescanInProgress));
 

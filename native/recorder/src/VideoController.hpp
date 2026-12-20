@@ -123,6 +123,7 @@ private:
   int completedScans = 0;
   std::thread mdnsScanThread;
   std::vector<VideoReader::CameraInfo> camList;
+  std::string baslerError;
   std::mutex scanMutex;
   std::atomic<bool> scanEnabled;
   std::atomic<bool> scanPaused{false};
@@ -376,6 +377,7 @@ private:
             std::cout << "  TXT  " << kv << "\n";
         }
 
+        std::string baslerIssue;
 #ifdef HAVE_BASLER
         try
         {
@@ -386,11 +388,14 @@ private:
         }
         catch (const std::exception &ex)
         {
-          std::cerr << "Basler discovery failed: " << ex.what() << std::endl;
+          baslerIssue = ex.what();
         }
+#else
+        baslerIssue = "This build does not include the Basler adapter.";
 #endif
         {
           std::unique_lock<std::mutex> lock(scanMutex);
+          baslerError = std::move(baslerIssue);
           camList = list;
           completedScans++;
           // The first scan on a fresh macOS launch can come back empty while the
@@ -509,7 +514,7 @@ public:
   }
 
   std::vector<VideoReader::CameraInfo> getCameraList(bool &searchComplete,
-                                                     bool &rescanInProgress)
+                                                     bool &rescanInProgress, std::string &baslerIssue)
   {
     // std::lock_guard<std::recursive_mutex> lock(controlMutex);
     // if (videoReader)
@@ -517,6 +522,7 @@ public:
     //   return videoReader->getCameraList();
     // }
     std::unique_lock<std::mutex> lock(scanMutex);
+    baslerIssue = baslerError;
     searchComplete = initialScanComplete;
     rescanInProgress = rescanPending;
     return camList;
