@@ -5,7 +5,7 @@ An electron native module for recording video for use with CrewTimer.  The packa
 ## Toolchains
 
 Use Node 24.24.0, pinned in the repository's `.nvmrc`; Node 22.9.0 is the minimum
-for build tooling. From the repository root, run `nvm install` and `nvm use`.
+for this module. The full Electron app requires Node 22.12.0 or newer. From the repository root, run `nvm install` and `nvm use`.
 With nvm-windows, run `nvm install 24.24.0` and `nvm use 24.24.0` explicitly.
 After updating this checkout, run `yarn install --ignore-scripts` here to install
 node-gyp 12, which supports Visual Studio 2026.
@@ -33,83 +33,48 @@ brew install cmake
 
 ### Windows Toolchain
 
-A unix like environment is needed to build ffmpeg and opencv.  Cygwin is used to establish a unix-like environment.  Install the following:
+Install Visual Studio 2026 Community or Build Tools with the Desktop development
+with C++ workload (x64 MSVC v145 and Windows SDK). Install
+[CMake 4.2 or newer](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2018%202026.html),
+Git for Windows, Python, Node.js 24 LTS, Yarn Classic and the
+[NDI 6 SDK](https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20SDK.exe) in its default location.
 
-- [nvm for windows](https://github.com/coreybutler/nvm-windows/releases)
-- [git for windows](https://gitforwindows.org/)
-- [Visual Studio Community]() with C++ addon
-- [cmake](https://cmake.org/download/)
-- Python.  Just type `python` on windows to get prompted to install. It is installed already on macos.
-- [Cygwin 64 bit](https://www.cygwin.com/install.html).  Add 'yasm', 'make', and 'pkg-config' modules.
+For static libraries, put CMake, GNU make, NASM, Yasm, Perl and a native Windows
+`pkg-config.exe` on PATH. The MSYS2 binary downloaded by vcpkg under
+`lib-build/vcpkg/downloads/tools/msys2/*/mingw64/bin` works. The Strawberry Perl
+pkg-config script does not. Git Bash is sufficient. Cygwin users can still use
+`scripts/Cygwin-vstudio.bat`.
 
-Either check out the git repo or if in a Macos Parallels Desktop, map a network drive to share the git repo.
+From the repository root in **Command Prompt**, run each step in the same window.
+The setup script finds the 2026 C++ installation with vswhere, initializes the x64
+tools and selects the CMake generator. Check that the first linker is MSVC's.
 
-When the repo is shared with the Mac, run `yarn install` in `native/recorder` on the Mac
-only. Its `node_modules` holds only JavaScript tools, and the build scripts run them
-through `node` rather than the `node_modules/.bin` shims, so Windows builds use the same
-install. Running `yarn install` on Windows would reinstall everything for Windows and
-leave the Mac needing another install.
-
-In windows explorer, navigate to the scripts/ folder and double click on the Cygwin-vstudio.bat file.  This will open a bash terminal with the visual studio tools available from the command line.
-
-#### Alternative: Git Bash + MSVC (no Cygwin)
-
-`build-ffmpeg.sh` also runs from the Git for Windows bash shell. This uses the same
-setup as the crewtimer-video-review native module (see its `native/ffreader/README.md`,
-"Windows Toolchain (MSYS + MSVC)"), so a machine prepared for that can build this too.
-
-Prerequisites:
-
-- Visual Studio 2022 Build Tools with the *Desktop development with C++* workload
-- Git for Windows, Node.js and yarn
-- The portable build tools in `C:\buildtools` (nasm, yasm, cmake, make, Strawberry Perl)
-  as described in the video-review README
-- A native Windows `pkg-config.exe` on `PATH` (FFmpeg finds libsrt through it). Strawberry
-  Perl's `pkg-config` script is not accepted; the MSYS2 `pkg-config.exe` that vcpkg
-  downloads (`lib-build/vcpkg/downloads/tools/msys2/*/mingw64/bin`) works.
-- The NDI 6 SDK at its default location (`C:\Program Files\NDI\NDI 6 SDK`), from
-  `https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20SDK.exe`
-
-Open a shell with the MSVC environment (video-review's `scripts/MSYS-vstudio.bat`, or
-`source` its generated `scripts/vs-env.sh`), add `pkg-config.exe` to `PATH`, then:
-
-```bash
-cd native/recorder
-./scripts/build-opencv.sh   # or copy a static OpenCV 4.9.0 build to lib-build/opencv-static-win
-./scripts/build-ffmpeg.sh   # SRT + FFmpeg n7.1, ~20-30 min
+```bat
+cd native\recorder
+call scripts\vs2026.cmd
+where link
+cmake --version
+"%ProgramFiles%\Git\bin\bash.exe" ./scripts/build-opencv.sh
+"%ProgramFiles%\Git\bin\bash.exe" ./scripts/build-ffmpeg.sh
+yarn install --frozen-lockfile --ignore-scripts
+npm run build:win:vs2026
 ```
 
-Under Git Bash the script works around three MSYS issues (path rewriting of MSVC
-arguments, FFmpeg's dependency awk, and the `lib.exe` archive step) and builds SRT with
-the static C runtime to match FFmpeg and node-gyp.
+The scripts reuse static OpenCV 4.9.0 in `lib-build/opencv-static-win` and
+FFmpeg 9.1 with SRT and NVENC in `lib-build/ffmpeg-static-win-n9.1`.
+NVENC requires NVIDIA driver 471.41 or later. Other systems can use the fallback encoders.
+Earlier FFmpeg builds can stay in place. Use `--force` to rerun a library build.
 
-On Windows the script also installs NVIDIA's header-only nv-codec-headers so FFmpeg
-includes NVENC (and NVDEC). FFmpeg loads the NVIDIA driver at run time, so the build
-still runs on PCs without an NVIDIA GPU; the recorder then falls back to the next encoder.
-NVENC needs NVIDIA driver 471.41 or later. An existing build without NVENC is rebuilt
-automatically.
+When sharing a checkout with a Mac, run the Yarn install step only on the Mac.
+The default build includes the [Basler adapter](BASLER.md) and requires the pylon C++ SDK.
+To build without it, run `set GYP_DEFINES=enable_basler=0` before the build.
+Pylon remains optional on the recording PC unless using a Basler camera.
 
-The default build includes the Basler adapter and requires the pylon C++ SDK.
-Set `GYP_DEFINES=enable_basler=0` to build without the adapter or SDK.
-See [BASLER.md](BASLER.md) for setup and runtime requirements.
-
-To build the module locally and use it in the app (instead of the downloaded prebuild):
-
-```bash
-cd native/recorder
-yarn install --ignore-scripts      # skip if the Mac has installed node_modules; the install script would fetch the prebuild
-node node_modules/node-gyp/bin/node-gyp.js rebuild --arch=x64
-cp build/Release/crewtimer_video_recorder.node \
-   ../../release/app/node_modules/crewtimer_video_recorder/build/Release/
-cp build/Release/crewtimer_basler.dll \
-   ../../release/app/node_modules/crewtimer_video_recorder/build/Release/
-cd ../..
-npm run build
-node_modules/.bin/electron-builder --win --x64 --config.npmRebuild=false
-```
-
-`yarn build:win` is not used here because its `install:native:win` step installs a
-prebuild tarball over the module just built.
+To use the local build, close the app and copy `build/Release/crewtimer_video_recorder.node`
+and, for Basler, `build/Release/crewtimer_basler.dll` into
+`release/app/node_modules/crewtimer_video_recorder/build/Release/` under the
+repository root. Package from the root with `npm run build` followed by
+`node_modules\.bin\electron-builder --win --x64 --config.npmRebuild=false`.
 
 When the Mac and Windows machines share this checkout, the Windows module can be built
 on Windows and packaged from the Mac without going through GitHub:
@@ -140,7 +105,7 @@ npm i -g yarn
 Build ffmpeg and opencv:
 
 ```bash
-cd crewtimer-video-review/native/ffreader
+cd crewtimer-recorder/native/recorder
 ./scripts/build-opencv.sh
 ./scripts/build-ffmpeg.sh
 ```
@@ -153,7 +118,7 @@ yarn build:mac # if mac
 yarn build:win # if windows
 ```
 
-The result is placed into a file such as prebuilds/crewtimer_video_reader-v1.0.2-napi-v6-win32-x64.tar.gz.
+The result is placed into a file such as prebuilds/crewtimer_video_recorder-v1.0.24-module-napi-v6-win32-x64.tar.gz.
 
 The command will also upload the binary module to github if a ~/.prebuildrc file with a github token is present such as 
 
@@ -162,7 +127,7 @@ upload=ghp_kQ04DpisXo2hTiLt2syssyssysysysysysy
 token=ghp_kQ04DpisXo2hTiLt2syssyssysysysysysy
 ```
 
-Optionally manually upload the tar.gz file to [github releases](https://github.com/crewtimer/crewtimer-video-review/releases).
+Optionally manually upload the tar.gz file to [github releases](https://github.com/crewtimer/crewtimer-recorder/releases).
 
 
 ## Building standalone console recorder

@@ -1,7 +1,8 @@
 @echo off
 setlocal enableextensions
 set TERM=
-call "c:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+call "%~dp0vs2026.cmd"
+if errorlevel 1 exit /b 1
 
 :: Get the directory of the batch file
 set BATCH_DIR=%~dp0

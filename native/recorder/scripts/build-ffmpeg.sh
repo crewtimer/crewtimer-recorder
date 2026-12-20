@@ -36,9 +36,9 @@ if [[ "$OSTYPE" == "msys" ]]; then
 fi
 
 # Variables
-FFMPEG_VERSION="n7.1"
-DOWNLOAD_DIR="${BASE_BUILD_DIR}/ffmpeg-${FFMPEG_VERSION}"
-INSTALL_DIR="${BASE_BUILD_DIR}/ffmpeg-static-${PLATFORM}"
+FFMPEG_VERSION="n9.1"
+DOWNLOAD_DIR="${BASE_BUILD_DIR}/FFmpeg-${FFMPEG_VERSION}"
+INSTALL_DIR="${BASE_BUILD_DIR}/ffmpeg-static-${PLATFORM}-${FFMPEG_VERSION}"
 BUILD_DIR="${DOWNLOAD_DIR}/build-${PLATFORM}"
 FFMPEG_URL="https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.zip"
 # libsrt
@@ -57,14 +57,26 @@ if [[ "$OSTYPE" == "cygwin" ]]; then
   echo INSTALL_DIR=${INSTALL_DIR}
 fi
 
-# Check if the library has already been built (on Windows, with NVENC: libavcodec has
-# the encoder's symbol only when it was compiled in; LC_ALL=C -a to search a binary)
+# Check the complete versioned install. FFmpeg 9 uses .lib archives with MSVC.
 needs_build() {
-  [ ! -f "$1/lib/libswscale.a" ] ||
-    { [[ "$PLATFORM" == "win" ]] &&
-        ! LC_ALL=C grep -aq ff_h264_nvenc_encoder "$1/lib/libavcodec.a"; }
+  local dir="$1" name
+  grep -Fq "#define FFMPEG_VERSION \"${FFMPEG_VERSION#n}\"" "$dir/include/libavutil/ffversion.h" 2>/dev/null || return 0
+  for name in avcodec avformat avutil swscale; do
+    if [[ "$PLATFORM" == "win" ]]; then
+      [ -s "$dir/lib/$name.lib" ] || return 0
+    else
+      [ -s "$dir/lib/lib$name.a" ] || return 0
+    fi
+  done
+  if [[ "$PLATFORM" == "win" ]]; then
+    [ -s "$dir/lib/srt_static.lib" ] || return 0
+    LC_ALL=C grep -aq ff_h264_nvenc_encoder "$dir/lib/avcodec.lib" || return 0
+  else
+    [ -s "$dir/lib/libsrt.a" ] || return 0
+  fi
+  return 1
 }
-if ! needs_build "$INSTALL_DIR"; then
+if [[ "${1:-}" != "--force" ]] && ! needs_build "$INSTALL_DIR"; then
   echo "FFMPEG static library already built (${INSTALL_DIR}). Skipping build."
   exit 0
 fi
@@ -76,7 +88,7 @@ mkdir -p "$BASE_BUILD_DIR"
 if [ ! -f "${BASE_BUILD_DIR}/ffmpeg-${FFMPEG_VERSION}.zip" ]; then
   echo "Downloading FFMPEG version ${FFMPEG_VERSION}..."
   # wget -O "${BASE_BUILD_DIR}/${FFMPEG_VERSION}.zip" "${FFMPEG_URL}"
-  curl -L "${FFMPEG_URL}" -o "${BASE_BUILD_DIR}/ffmpeg-${FFMPEG_VERSION}.zip"
+  curl -fL "${FFMPEG_URL}" -o "${BASE_BUILD_DIR}/ffmpeg-${FFMPEG_VERSION}.zip"
 fi
 
 # Download SRT if not present
@@ -100,13 +112,13 @@ fi
 # Extract FFMPEG
 if [ ! -d "$DOWNLOAD_DIR" ]; then
   echo "Extracting FFMPEG..."
-  unzip -q "${BASE_BUILD_DIR}/ffmpeg-${FFMPEG_VERSION}.zip" -d "$BASE_BUILD_DIR"
+  (cd "$BASE_BUILD_DIR" && cmake -E tar xf "ffmpeg-${FFMPEG_VERSION}.zip")
 fi
 
 # Extract SRT
 if [ ! -d "$SRT_SRC_DIR" ]; then
   echo "Extracting SRT..."
-  unzip -q "${BASE_BUILD_DIR}/srt-${LIBSRT_VERSION}.zip" -d "$BASE_BUILD_DIR"
+  (cd "$BASE_BUILD_DIR" && cmake -E tar xf "srt-${LIBSRT_VERSION}.zip")
 fi
 
 # Create build directory
@@ -115,10 +127,12 @@ fi
 # echo "Building in ${BUILD_DIR}"
 
 # Configure FFMPEG build
-cd "${BASE_BUILD_DIR}/FFmpeg-${FFMPEG_VERSION}"
+cd "$DOWNLOAD_DIR"
+# Prevent version.sh from picking up the parent recorder repository tag.
+cp RELEASE FF_VERSION
 pwd
 for ARCH in $ARCH_FLAGS; do
-    if ! needs_build "${INSTALL_DIR}-${ARCH}"; then
+    if [[ "${1:-}" != "--force" ]] && ! needs_build "${INSTALL_DIR}-${ARCH}"; then
       continue;
     fi
     if [[ "$PLATFORM" == "mac" ]]; then
@@ -131,12 +145,15 @@ for ARCH in $ARCH_FLAGS; do
     fi
 
     # Build and install SRT for this arch if needed
-    if [ ! -f "${INSTALL_DIR}-${ARCH}/lib/libsrt.a" ]; then
+    SRT_LIB=libsrt.a
+    if [[ "$PLATFORM" == "win" ]]; then SRT_LIB=srt_static.lib; fi
+    if [ ! -f "${INSTALL_DIR}-${ARCH}/lib/$SRT_LIB" ]; then
       echo "Building SRT for $ARCH..."
-      mkdir -p "${BASE_BUILD_DIR}/srt-build-${ARCH}"
-      pushd "${BASE_BUILD_DIR}/srt-build-${ARCH}" > /dev/null
+      mkdir -p "${BASE_BUILD_DIR}/srt-build-${FFMPEG_VERSION}-${ARCH}"
+      pushd "${BASE_BUILD_DIR}/srt-build-${FFMPEG_VERSION}-${ARCH}" > /dev/null
       cmake_args=(
         -DCMAKE_INSTALL_PREFIX=${INSTALL_DIR}-${ARCH}
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         -DBUILD_SHARED_LIBS=OFF
         -DENABLE_STATIC_LIB=ON
         -DENABLE_APPS=OFF
@@ -209,7 +226,7 @@ for ARCH in $ARCH_FLAGS; do
         ${PLATFORM_FLAGS} \
         "${CONFIGURE_OPTIONS[@]}" \
         --enable-static --enable-gpl --enable-libsrt --disable-doc \
-        --disable-avdevice --disable-swresample --disable-postproc --disable-avfilter \
+        --disable-avdevice --disable-swresample --disable-avfilter \
         --disable-doc \
         --extra-cflags="${EXTRA_CFLAGS}" \
         --extra-ldflags="${EXTRA_LDFLAGS}"
@@ -224,25 +241,18 @@ for ARCH in $ARCH_FLAGS; do
       # Git Bash mangles a backslash in FFmpeg's inline dependency awk. Windows paths:
       # MSYS_NO_PATHCONV stops the automatic conversion node would otherwise get.
       node "$(cygpath -w "$SCRIPT_DIR/patch-config-mak.js")" "$(cygpath -w "$PWD")"
-      # make's lib.exe archive step fails under Git Bash (argument truncation:
-      # "LNK1181: cannot open input file 'libavforma'"); run those commands directly.
-      make -j4 || echo "make failed; retrying the archive step with lib.exe directly"
-      LIBS="libavformat/libavformat.a libavcodec/libavcodec.a libavutil/libavutil.a libswscale/libswscale.a"
-      rm -f $LIBS
-      make -n $LIBS 2>&1 | sed -nE 's/.*;[[:space:]]*(lib\.exe[[:space:]].*)/\1/p' > ar-cmds.sh
-      bash ar-cmds.sh
-      rm ar-cmds.sh
-    else
-      make -j4
     fi
+    make -j"${FFMPEG_JOBS:-4}"
 
     echo "Installing FFMPEG..."
-    make install
+    # V=1 omits the per-header printf loop that exceeds Git Bash's command limit.
+    make V=1 install
 
     make clean && make distclean
 done
 
 echo "Final copy to ${INSTALL_DIR}..."
+mkdir -p "$INSTALL_DIR"
 
 cp -a "${INSTALL_DIR}-x86_64/include" "${INSTALL_DIR}"
 cp -a "${INSTALL_DIR}-x86_64/lib" "${INSTALL_DIR}"
@@ -258,4 +268,8 @@ done
 # Environment setup for Electron module
 export FFMPEG_DIR="${INSTALL_DIR}"
 
+if needs_build "$INSTALL_DIR"; then
+  echo "Incomplete FFmpeg $FFMPEG_VERSION installation in $INSTALL_DIR" >&2
+  exit 1
+fi
 echo "FFMPEG static library installed at ${INSTALL_DIR}"

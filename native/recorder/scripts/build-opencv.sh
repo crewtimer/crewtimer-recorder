@@ -3,7 +3,7 @@ set -e
 
 # Set the base build directory
 BASE_BUILD_DIR="$PWD/lib-build"
-if [[ "$OSTYPE" == "cygwin" ]]; then
+if [[ "$OSTYPE" == "cygwin" || "$OSTYPE" == "msys" ]]; then
   BASE_BUILD_DIR=`cygpath -m  "${BASE_BUILD_DIR}"`
 fi
 
@@ -57,7 +57,7 @@ fi
 # Extract OpenCV
 if [ ! -d "$DOWNLOAD_DIR" ]; then
   echo "Extracting OpenCV..."
-  unzip -q "${BASE_BUILD_DIR}/opencv-${OPENCV_VERSION}.zip" -d "$BASE_BUILD_DIR"
+  (cd "$BASE_BUILD_DIR" && cmake -E tar xf "opencv-${OPENCV_VERSION}.zip")
 fi
 
 # Create build directory
@@ -72,7 +72,7 @@ cmake  \
       ${CMAKE_ARCH_OPTS} \
       -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}" \
       -DBUILD_DOCS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF \
-      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release \
       -DBUILD_SHARED_LIBS=OFF \
       -DBUILD_ZLIB=OFF -DWITH_OPENEXR=OFF \
       -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_VTK=OFF \

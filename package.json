@@ -1,10 +1,8 @@
 {
   "name": "crewtimer-recorder",
   "resolutions": {
-    "@electron/node-gyp": "https://github.com/electron/node-gyp#0453f4fe4656c63277185b35feedec5716a27d90",
-    "@types/react": "18.3.28",
-    "browserslist": "4.28.7",
-    "electron-to-chromium": "1.5.481"
+    "browserslist": "4.30.0",
+    "electron-to-chromium": "1.5.513"
   },
   "description": "A video recorder app for CrewTimer Video Review",
   "keywords": [
@@ -63,7 +61,7 @@
     "clean": "rm -rf .erb/node_modules .erb/dll node_modules src/node_modules release/build release/app/node_modules native/recorder/build && yarn install"
   },
   "browserslist": [
-    "electron 43.0"
+    "electron 45.0"
   ],
   "prettier": {
     "singleQuote": true,
@@ -122,21 +120,20 @@
     "electron-debug": "^4.1.0",
     "electron-log": "^5.4.4",
     "electron-store": "^11.0.2",
-    "electron-updater": "^6.8.9",
+    "electron-updater": "^6.8.11",
     "firebase": "^10.14.1",
     "github-markdown-css": "^5.8.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-markdown": "^9.0.1",
     "react-markdown-css": "^1.0.2",
-    "react-measure": "^2.5.2",
     "react-usedatum": "^1.0.7",
     "rehype-raw": "^7.0.0",
     "remark-gfm": "^4.0.0",
     "short-uuid": "^5.2.0"
   },
   "devDependencies": {
-    "@electron/rebuild": "^4.2.0",
+    "@electron/rebuild": "^4.2.1",
     "@pmmmwh/react-refresh-webpack-plugin": "^0.5.11",
     "@svgr/webpack": "^8.1.0",
     "@teamsupercell/typings-for-css-modules-loader": "^2.5.2",
@@ -146,13 +143,12 @@
     "@types/node": "^22",
     "@types/react": "^18.2.21",
     "@types/react-dom": "^18.2.7",
-    "@types/react-measure": "^2.0.12",
     "@types/react-test-renderer": "^18.0.1",
     "@types/terser-webpack-plugin": "^5.0.4",
     "@types/webpack-bundle-analyzer": "^4.6.0",
     "@typescript-eslint/eslint-plugin": "^6.7.0",
     "@typescript-eslint/parser": "^6.7.0",
-    "browserslist": "^4.28.7",
+    "browserslist": "^4.30.0",
     "browserslist-config-erb": "^0.0.3",
     "chalk": "^4.1.2",
     "concurrently": "^8.2.1",
@@ -161,10 +157,10 @@
     "css-loader": "^6.8.1",
     "css-minimizer-webpack-plugin": "^5.0.1",
     "detect-port": "^1.5.1",
-    "electron": "^43.8.8",
-    "electron-builder": "^26.15.3",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "electron-devtools-installer": "^4.0.0",
-    "electron-to-chromium": "^1.5.481",
+    "electron-to-chromium": "^1.5.513",
     "electronmon": "^2.0.4",
     "eslint": "^8.49.0",
     "eslint-config-airbnb-base": "^15.0.0",
@@ -307,7 +303,7 @@
     "url": "https://opencollective.com/electron-react-boilerplate-594"
   },
   "engines": {
-    "node": ">=22.9.0",
+    "node": ">=22.12.0",
     "npm": ">=7.x"
   },
   "electronmon": {

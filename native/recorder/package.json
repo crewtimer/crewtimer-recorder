@@ -25,9 +25,10 @@
     "build:win": "node scripts/prebuild.cjs --target 6 --runtime napi --arch=x64 --platform win32",
     "build:win:local": "node scripts/prebuild.cjs --target 6 --runtime napi --arch=x64 --platform win32 --no-upload --no-upload-all",
     "build:ffmpeg": "bash ./scripts/build-ffmpeg.sh",
-    "rebuild:ffmpeg": "find lib-build -name libswscale.a -exec rm {} \\; && yarn build:ffmpeg",
+    "rebuild:ffmpeg": "bash ./scripts/build-ffmpeg.sh --force",
     "clean": "rm -rf node_modules yarn.lock prebuilds build",
-    "cleanbuild": "yarn clean && yarn install && yarn prebuild"
+    "cleanbuild": "yarn clean && yarn install && yarn prebuild",
+    "build:win:vs2026": "call scripts\\vs2026.cmd && node node_modules/node-gyp/bin/node-gyp.js rebuild --msvs-version=2026 --arch=x64"
   },
   "keywords": [],
   "author": "Glenn Engel (glenne)",

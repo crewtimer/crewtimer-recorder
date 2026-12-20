@@ -2,9 +2,9 @@
 
 ## Build Environment
 
-1. Install nvm to manage node versions.
-
-Use Node 24.24.0 (pinned in `.nvmrc`). Build tooling requires Node 22.9.0 or newer.
+Use Node.js 24.24.0 (pinned in `.nvmrc`) and Yarn Classic. The Electron build requires Node.js 22.12.0 or newer.
+Electron 45 requires macOS 13 or later on Mac.
+For Windows native builds, follow the [VS 2026 setup](native/recorder/README.md#windows-toolchain).
 
 ### Macos
 
@@ -25,11 +25,7 @@ npm i -g yarn
 ## Building CrewTimer Video Recorder
 
 ```bash
-cd release/app
-yarn install
-yarn add ../native/recorder # Triggers build for the platform
-cd ../..
-yarn install
+yarn install --frozen-lockfile
 yarn start
 ```
 

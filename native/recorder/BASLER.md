@@ -7,7 +7,7 @@ converts BGR to planar I420 for the existing CrewTimer preview pipeline.
 
 ## Windows development build
 
-Use a checkout with the normal CrewTimer dependencies already installed, the pylon C++ SDK
+Use a checkout with the [VS 2026 toolchain and static libraries](README.md#windows-toolchain) already installed, the pylon C++ SDK
 and its installed x64 runtime. Run from the repository root in PowerShell.
 
 The build checks `C:\Program Files\Basler\pylon\Development\include` first,
@@ -17,7 +17,7 @@ to node-gyp.
 
 ~~~powershell
 Push-Location native/recorder
-node node_modules/node-gyp/bin/node-gyp.js rebuild
+npm run build:win:vs2026
 Pop-Location
 $env:PATH = "$PWD\native\recorder\lib;$env:PATH"
 node native/recorder/tests/basler-preview.cjs
