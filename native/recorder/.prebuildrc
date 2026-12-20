@@ -1,0 +1,3 @@
+{
+  "include-regex": "^(crewtimer_video_recorder[.]node|crewtimer_basler[.](dll|dylib))$"
+}

@@ -210,7 +210,7 @@
     "afterPack": ".erb/scripts/unique-macho-uuid.js",
     "appId": "net.entazza.CrewTimerVideoRecorder",
     "asar": true,
-    "asarUnpack": "**\\*.{node,dll,dylib}",
+    "asarUnpack": "**/*.{node,dll,dylib}",
     "files": [
       "dist",
       "node_modules",

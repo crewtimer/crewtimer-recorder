@@ -144,15 +144,20 @@ if(ENABLE_BASLER)
     add_definitions(-DHAVE_BASLER)
     find_package(pylon CONFIG REQUIRED)
     set(CMAKE_CXX_STANDARD 20)
-    set(BASLER_LIBS pylon::pylon)
+    add_library(crewtimer_basler SHARED src/basler/capture.cpp)
+    set_target_properties(crewtimer_basler PROPERTIES PREFIX "")
+    target_link_libraries(crewtimer_basler PRIVATE pylon::pylon)
     list(APPEND SOURCE_FILES
         src/BaslerReader.cpp
-        src/basler/capture.cpp
+        src/basler/Loader.cpp
     )
 endif()
 
 # Define the executable
 add_executable(ctrecorder ${SOURCE_FILES})
+if(ENABLE_BASLER)
+    add_dependencies(ctrecorder crewtimer_basler)
+endif()
 # if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
 #     target_compile_options(ctrecorder PRIVATE -Wall -Wextra -Wpedantic)
 # elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -169,5 +174,5 @@ target_link_libraries(ctrecorder PRIVATE
     ${EXTRA_LIBS}
     ${FFMPEG_FRAMEWORKS}
     ${FFMPEG_LIBS}
-    ${BASLER_LIBS}
+    ${CMAKE_DL_LIBS}
 )

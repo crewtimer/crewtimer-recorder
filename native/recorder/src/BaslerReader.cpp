@@ -3,7 +3,8 @@
 #include <iomanip>
 #include <atomic>
 #include <sstream>
-#include "basler/nts_capture.hpp"
+#include "basler/Adapter.hpp"
+#include <functional>
 extern "C" {
 #include <libswscale/swscale.h>
 }
@@ -36,30 +37,37 @@ static void logStreamErrors(const Throughput& r) {
         out << " (" << std::setprecision(0) << 100*r.fps/r.expectedFps
             << "% of " << std::setprecision(1) << r.expectedFps << ")";
     out << " | " << r.payloadMbps << " Mbit/s received";
-    if (r.cameraMbps) out << " | " << *r.cameraMbps << " Mbit/s camera";
+    if (r.cameraMbps >= 0) out << " | " << r.cameraMbps << " Mbit/s camera";
     out << " | " << r.failed << " failed frames";
     if (r.resentPackets >= 0) out << " | " << r.resentPackets << " resent packets";
     if (r.underruns >= 0) out << " | " << r.underruns << " underruns";
-    if (r.temperatureC) out << " | " << *r.temperatureC << " °C";
+    if (r.temperatureC > -1000) out << " | " << r.temperatureC << " °C";
     logBasler(out.str());
 }
 
+struct ExposureRequest {
+    BaslerControls controls;
+    std::promise<std::string> result;
+};
+
 class Reader final : public VideoReader {
-    Settings settings;
+    BaslerControls settings;
+    const bool emulator;
     BaslerLimits limits;
+    bool limitsPublished = false;
     enum class Sync { None, Pending, Valid };
     std::atomic<Sync> sync{Sync::None};
     std::string error;
     std::shared_ptr<ExposureRequest> pending;
     std::jthread worker;
 public:
-    explicit Reader(Settings s) : settings(std::move(s)) {}
+    Reader(BaslerControls s, bool simulated) : settings(s), emulator(simulated) {}
     std::string ptpStatus() const override {
         const auto state = sync.load();
         if (state == Sync::Pending) return "PTP Pending";
         if (state != Sync::Valid) return {};
         // Timeline maps the raw camera TAI timestamp to UTC with this adjustment.
-        const auto ms = std::to_string(-1000 * settings.taiSeconds);
+        const auto ms = std::to_string(-1000 * taiSeconds);
         return "PTP Valid [cam-to-PC adj " + ms + " ms; TAI-UTC=" + ms + "]";
     }
     BaslerLimits baslerLimits() const override { return limits; }
@@ -77,27 +85,101 @@ public:
         }
         return result.get();
     }
+    // Callbacks execute synchronously on our worker. Keep promises, exceptions
+    // and frame allocation inside the recorder's own C++ runtime.
+    Result run(const std::string& serial, std::stop_token token,
+               std::function<void(const FrameView&)> consume, std::function<void()> ready) {
+        struct Session {
+            Reader& owner;
+            std::stop_token stop;
+            std::function<void(const FrameView&)>& consume;
+            std::function<void()>& ready;
+            std::shared_ptr<ExposureRequest> exposure;
+            std::exception_ptr failure;
+        } session{*this, token, consume, ready, {}, {}};
+        using S = Session;
+        CaptureHooks hooks{
+            &session,
+            [](void* p) noexcept {
+                auto& s = *static_cast<S*>(p);
+                return s.stop.stop_requested() || bool(s.failure);
+            },
+            [](void* p, BaslerControls* next) noexcept {
+                auto& s = *static_cast<S*>(p);
+                s.exposure = std::atomic_exchange(&s.owner.pending, std::shared_ptr<ExposureRequest>{});
+                if (!s.exposure) return false;
+                *next = s.exposure->controls;
+                return true;
+            },
+            [](void* p, const char* message) noexcept {
+                auto& s = *static_cast<S*>(p);
+                try {
+                    if (!*message) {
+                        auto& current = s.owner.settings;
+                        current.gain = s.exposure->controls.gain;
+                        current.autoExposure = s.exposure->controls.autoExposure;
+                        current.exposureUs = s.exposure->controls.exposureUs;
+                    }
+                    s.exposure->result.set_value(message);
+                    s.exposure.reset();
+                } catch (...) { s.failure = std::current_exception(); }
+            },
+            [](void* p, const BaslerLimits* limits) noexcept {
+                auto& reader = static_cast<S*>(p)->owner;
+                if (!reader.limitsPublished) reader.limits = *limits;
+            },
+            [](void* p, const CaptureSample* sample) noexcept {
+                auto& s = *static_cast<S*>(p);
+                try { if (s.owner.health) s.owner.health->publish(*sample); }
+                catch (...) { s.failure = std::current_exception(); }
+            },
+            [](void* p, const Throughput* rate) noexcept {
+                try { logStreamErrors(*rate); }
+                catch (...) { static_cast<S*>(p)->failure = std::current_exception(); }
+            },
+            [](void* p) noexcept {
+                auto& s = *static_cast<S*>(p);
+                try { s.ready(); } catch (...) { s.failure = std::current_exception(); }
+            },
+            [](void* p, const FrameView* image) noexcept {
+                auto& s = *static_cast<S*>(p);
+                try { s.consume(*image); return true; }
+                catch (...) { s.failure = std::current_exception(); return false; }
+            }
+        };
+        Result result;
+        adapter()->capture(serial.c_str(), &settings, emulator, &hooks, &result);
+        if (session.failure) std::rethrow_exception(session.failure);
+        if (*result.error) throw std::runtime_error(result.error);
+        return result;
+    }
+
     ~Reader() override { stop(); }
 
     std::vector<CameraInfo> getCameraList() override {
-        std::vector<CameraInfo> result;
-        for (auto& device : discover())
-            if (device.emulator == settings.emulator)
-                result.emplace_back("Basler " + device.model + " " + device.serial, device.serial, 0);
-        return result;
+        struct Discovery {
+            bool emulator;
+            std::vector<CameraInfo> cameras;
+            std::exception_ptr failure;
+        } scan{emulator, {}, {}};
+        Result result;
+        adapter()->discover(&scan, [](void* ctx, const char* serial, const char* model, bool simulated) noexcept {
+            auto& state = *static_cast<Discovery*>(ctx);
+            if (state.emulator != simulated || state.failure) return;
+            try {
+                state.cameras.emplace_back(std::string("Basler ") + model + " " + serial, serial, 0);
+            } catch (...) { state.failure = std::current_exception(); }
+        }, &result);
+        if (scan.failure) std::rethrow_exception(scan.failure);
+        if (*result.error) throw std::runtime_error(result.error);
+        return std::move(scan.cameras);
     }
     std::string start(const CameraInfo& camera, AddFrameFunction add) override {
         if (worker.joinable()) return "Reader already started";
         if (!add || camera.address.empty()) return "Missing callback or serial";
         sync = Sync::None;
+        limitsPublished = false;
         error.clear();
-        settings.health = health;
-        settings.onThroughput = logStreamErrors;
-        settings.takeExposure = [this]() {
-            return std::atomic_exchange(&pending, std::shared_ptr<ExposureRequest>{});
-        };
-        // Published to the caller by the startup promise before start() returns.
-        settings.reportLimits = [this](BaslerLimits value) { limits = value; };
         std::promise<std::string> startup;
         auto result = startup.get_future();
         worker = std::jthread([this, serial=camera.address, add=std::move(add),
@@ -105,7 +187,7 @@ public:
             const char* stage = "starting";
             bool live = false, recovering = false;
             // Deterministic link interruption for the emulator integration test.
-            const bool testOutage = settings.emulator && std::getenv("CREWTIMER_TEST_OUTAGE");
+            const bool testOutage = emulator && std::getenv("CREWTIMER_TEST_OUTAGE");
             unsigned testFrames = 0, failedOpens = 0;
             auto attempt = [&] {
                 if (testOutage && recovering && failedOpens++ < 2)
@@ -121,22 +203,21 @@ public:
                 }
 #endif
                 std::unique_ptr<SwsContext, decltype(&sws_freeContext)> converter(nullptr, sws_freeContext);
-                std::vector<uint8_t> pixels;
                 bool first = true, locked = false;
-                auto stats = capture(serial, settings, token, [&](const Image& image) {
+                auto consume = [&](const FrameView& image) {
                     if (testOutage && ++testFrames == 150)
                         throw std::runtime_error("Emulated camera disconnect");
                     if (first) {
                         std::ostringstream out;
                         out << "Connected " << serial << " | Sensor ROI " << image.width << " × " << image.height
                             << " | " << (settings.mono ? "Mono8" : "BayerRG8")
-                            << " | " << settings.gain.value_or(0) << " dB | Exposure ";
+                            << " | " << settings.gain << " dB | Exposure ";
                         if (settings.autoExposure) out << "auto";
                         else out << settings.exposureUs << " µs";
-                        out << " | " << (settings.maxFps ? "Max" : std::to_string(int(settings.fps)) + " FPS")
+                        out << " | " << (settings.maxFps ? "Max" : "115 FPS")
                             << " requested | " << std::fixed << std::setprecision(1) << image.fps << " FPS configured";
                         out << " | PTP " << (settings.enablePTP ? "waiting for lock" : "off");
-                        if (!settings.emulator && !settings.noChunks) out << " | Timestamp: ExposureStart";
+                        if (!emulator) out << " | Timestamp: ExposureStart";
 #ifdef _WIN32
                         const int priority = GetThreadPriority(thread);
                         out << " | Grab thread priority: ";
@@ -179,10 +260,7 @@ public:
                     converter.reset(sws_getCachedContext(converter.release(), w, h, AV_PIX_FMT_BGR24,
                         w, h, AV_PIX_FMT_YUV420P, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr));
                     if (!converter) throw std::runtime_error("Basler conversion setup failed");
-                    pixels.resize(size_t(w) * h * 3 + 64);
-                    stage = "copying pixels";
-                    image.copyBgr(pixels.data());
-                    const uint8_t* src[] = {pixels.data(), nullptr, nullptr, nullptr};
+                    const uint8_t* src[] = {image.bgr, nullptr, nullptr, nullptr};
                     int inStride[] = {w * 3, 0, 0, 0};
                     uint8_t* dst[] = {frame->data, frame->data + w*h, frame->data + w*h*5/4, nullptr};
                     int outStride[] = {w, w/2, w/2, 0};
@@ -197,12 +275,14 @@ public:
                         logBasler("Stream restored " + serial);
                     }
                     stage = "grabbing";
-                }, [&] {
+                };
+                auto ready = [&] {
                     if (!live) {
                         live = true;
                         startup.set_value("");
                     }
-                });
+                };
+                auto stats = run(serial, token, consume, ready);
                 logBasler("Disconnected " + serial + " | " + std::to_string(stats.frames) +
                           " frames received | " + std::to_string(stats.failed) + " failed frames");
             };
@@ -238,7 +318,7 @@ public:
                     event->frame_rate_D = 1;
                     try { add(event); } catch (...) { logBasler("Error: Disconnect marker failed"); return; }
                     // Same serial and settings. Do not overwrite published limits.
-                    settings.reportLimits = {};
+                    limitsPublished = true;
                 } else {
                     std::unique_lock lock(waitMutex);
                     wake.wait_for(lock, token, std::chrono::seconds(1), [] { return false; });
@@ -263,31 +343,10 @@ public:
 
 }
 std::shared_ptr<VideoReader> createBaslerReader(BaslerControls controls) {
-    nts::Settings s;
-    s.mono = controls.mono;
-    // Explicit emulator opt-in for integration tests, isolated from physical cameras.
     const auto* emulate = std::getenv("CREWTIMER_BASLER_EMULATOR");
-    if (emulate && std::string(emulate) == "1") {
-        s.enablePTP = controls.enablePTP;
-        s.emulator = true;
-        s.width = controls.width ? controls.width : 640;
-        s.height = controls.height ? controls.height : 480;
-        s.exposureUs = controls.exposureUs;
-        s.fps = 115;
-        s.maxFps = controls.maxFps;
-        return std::make_shared<nts::Reader>(s);
-    }
-    s.width = controls.width ? controls.width : 1216;
-    s.height = controls.height ? controls.height : 900;
-    s.fps = 115;
-    s.maxFps = controls.maxFps;
-    s.enablePTP = controls.enablePTP;
-    s.autoExposure = controls.autoExposure;
-    s.exposureUs = controls.exposureUs;
-    s.gain = controls.gain;
-    s.delayTicks = 0;
-    s.performanceReserve = true;
-    s.packetBytes = 1500;
-    s.inspectTransport = true;
-    return std::make_shared<nts::Reader>(s);
+    const bool emulator = emulate && std::string(emulate) == "1";
+    if (!controls.width) controls.width = emulator ? 640 : 1216;
+    if (!controls.height) controls.height = emulator ? 480 : 900;
+    if (emulator) controls.autoExposure = false;
+    return std::make_shared<nts::Reader>(controls, emulator);
 }

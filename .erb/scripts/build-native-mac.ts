@@ -62,6 +62,17 @@ fs.mkdirSync(path.dirname(installed), { recursive: true });
 // Copy to a new file and rename it into place. Overwriting the old file in place,
 // e.g. while a running app has it loaded, leaves macOS holding the old file's code
 // signature, and any process that then loads the new one is killed.
+const adapter = 'crewtimer_basler.dylib';
+const source = path.join(path.dirname(built), adapter);
+const destination = path.join(path.dirname(installed), adapter);
+if (fs.existsSync(source)) {
+  if (!isMacArm64(source))
+    throw new Error('Invalid macOS arm64 Basler adapter');
+  fs.copyFileSync(source, `${destination}.tmp`);
+  fs.renameSync(`${destination}.tmp`, destination);
+} else {
+  fs.rmSync(destination, { force: true });
+}
 const staged = `${installed}.tmp`;
 fs.copyFileSync(built, staged);
 fs.renameSync(staged, installed);
