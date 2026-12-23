@@ -33,7 +33,8 @@ import {
 import { showErrorDialog } from '../components/ErrorDialog';
 import { handleViscaResult } from './ViscaTransport';
 import { setViscaState } from '../visca/ViscaState';
-import { eventLevel } from '../pages/RecordingLogTable';
+import { countEvent } from './EventCounts';
+import { eventLevel, isGapEvent } from '../pages/RecordingLogTable';
 import { sendViscaCommand } from '../visca/ViscaAPI';
 import {
   cameraFeatures,
@@ -228,6 +229,13 @@ export const updateSettings = (props: {
  */
 export const addSystemEvent = (entry: RecordingLogEntry) => {
   console.log(entry.message);
+  const level = eventLevel(entry);
+  const count = entry.count ?? 1;
+  countEvent(
+    entry.tsMilli,
+    isGapEvent(entry) ? count : 0,
+    level === 'Error' ? count : 0,
+  );
   const log = getSystemLog();
   const last = log[log.length - 1];
   if (
@@ -238,7 +246,7 @@ export const addSystemEvent = (entry: RecordingLogEntry) => {
     const updated = [...log];
     updated[updated.length - 1] = {
       ...last,
-      count: (last.count ?? 1) + 1,
+      count: (last.count ?? 1) + count,
       tsMilli: entry.tsMilli,
     };
     setSystemLog(updated);
@@ -246,7 +254,6 @@ export const addSystemEvent = (entry: RecordingLogEntry) => {
     setSystemLog([...log, entry]);
   }
 
-  const level = eventLevel(entry);
   if (level !== 'Info') {
     window.Util.multicastSend({
       cmd: 'recorder-event',

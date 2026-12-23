@@ -158,24 +158,29 @@ export const StatusBar = () => {
         )}
       </Stack>
 
-      <ButtonBase
-        onClick={() => setSelectedPage('/log')}
-        aria-label={`${stats.gapCount} frame gaps, ${stats.errorCount} errors. Open event log`}
-        sx={{ height: '100%', px: 1, gap: 2, borderRadius: 1 }}
+      <Tooltip
+        title={`Last 5 minutes shown. Session totals since last clear — ${stats.sessionGaps} gaps and ${stats.sessionErrors} errors.`}
       >
-        <Stack direction="row" alignItems="center" spacing={0.75}>
-          <Dot color={stats.gapCount ? 'warning.main' : 'success.main'} />
-          <Stat tone={stats.gapCount ? 'warning' : undefined}>
-            {`${stats.gapCount} gaps`}
-          </Stat>
-        </Stack>
-        <Stack direction="row" alignItems="center" spacing={0.75}>
-          <Dot color={stats.errorCount ? 'error.main' : 'success.main'} />
-          <Stat tone={stats.errorCount ? 'error' : undefined}>
-            {`${stats.errorCount} errors`}
-          </Stat>
-        </Stack>
-      </ButtonBase>
+        <ButtonBase
+          onClick={() => setSelectedPage('/log')}
+          aria-label={`${stats.gapCount} frame gaps, ${stats.errorCount} errors in the last 5 minutes. Open event log`}
+          sx={{ height: '100%', px: 1, gap: 2, borderRadius: 1 }}
+        >
+          <Stat>5 min</Stat>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <Dot color={stats.gapCount ? 'warning.main' : 'success.main'} />
+            <Stat tone={stats.gapCount ? 'warning' : undefined}>
+              {`${stats.gapCount} gaps`}
+            </Stat>
+          </Stack>
+          <Stack direction="row" alignItems="center" spacing={0.75}>
+            <Dot color={stats.errorCount ? 'error.main' : 'success.main'} />
+            <Stat tone={stats.errorCount ? 'error' : undefined}>
+              {`${stats.errorCount} errors`}
+            </Stat>
+          </Stack>
+        </ButtonBase>
+      </Tooltip>
     </Box>
   );
 };

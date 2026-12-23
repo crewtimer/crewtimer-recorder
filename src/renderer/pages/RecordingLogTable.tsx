@@ -18,6 +18,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import { showErrorDialog } from '../components/ErrorDialog';
+import { clearEventCounts } from '../recorder/EventCounts';
 import { useSystemLog } from '../recorder/RecorderData';
 import { RecordingLogEntry } from '../recorder/RecorderTypes';
 import { monoFont } from '../components/Panel';
@@ -102,7 +103,10 @@ const RecordingLogTable: React.FC = () => {
       `${entry.subsystem} ${entry.message}`.toLowerCase().includes(needle),
   );
 
-  const handleClearLogs = () => setLogEntries([]);
+  const handleClearLogs = () => {
+    clearEventCounts();
+    setLogEntries([]);
+  };
 
   const handleCopy = () => {
     const text = rows

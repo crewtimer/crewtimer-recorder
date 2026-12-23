@@ -6,11 +6,9 @@ import {
   useCameraTimeSample,
   useRecordingDiskUsage,
   useRecordingStatus,
-  useSystemLog,
 } from './RecorderData';
 import { hasCameraTimeMismatch } from './CameraTime';
-import { eventLevel, isGapEvent } from '../pages/RecordingLogTable';
-import { RecordingLogEntry } from './RecorderTypes';
+import { useEventCounts } from './EventCounts';
 
 // FrameProcessor discards its queue beyond this many frames
 const MAX_BACKLOG = 500;
@@ -77,14 +75,11 @@ export const formatLag = (ms: number) =>
     ? `${ms >= 0 ? '+' : ''}${Math.round(ms)} ms`
     : `${ms >= 0 ? '+' : ''}${(ms / 1000).toFixed(1)} s`;
 
-const total = (entries: RecordingLogEntry[]) =>
-  entries.reduce((sum, e) => sum + (e.count ?? 1), 0);
-
 /** Live metrics and their warning levels, shared by the health panel and status bar. */
 export const useSignalStats = () => {
   const [status] = useRecordingStatus();
   const [timeSample] = useCameraTimeSample();
-  const [log] = useSystemLog();
+  const [counts] = useEventCounts();
   const [disk] = useRecordingDiskUsage();
 
   const { clockOffsetMs, lastTsMilli, frameBacklog, filename, lowFrameRate } =
@@ -94,7 +89,6 @@ export const useSignalStats = () => {
   // More than 1% off the camera's declared rate means frames are missing or extra
   const fpsOff =
     fps > 0 && measuredFps > 0 && Math.abs(measuredFps - fps) > 0.01 * fps;
-  const gaps = log.filter(isGapEvent);
   // While recording, the native module measures the offset where frames arrive;
   // otherwise fall back to the preview frame sampled by the UI.
   const offsetAtArrival = status.recording && measuredFps > 0;
@@ -149,8 +143,7 @@ export const useSignalStats = () => {
     arrivalLag: !connected || offset === undefined ? undefined : -offset,
     offsetAtArrival,
     clockOff: connected && clockOff,
-    gapCount: total(gaps),
-    errorCount: total(log.filter((e) => eventLevel(e) === 'Error')),
+    ...counts,
   };
 };
 
