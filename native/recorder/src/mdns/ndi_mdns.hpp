@@ -313,16 +313,6 @@ namespace ndi_mdns
 
   inline int mdns_socket_ipv4(bool &using_unicast_fallback, const DiscoverOptions &opt)
   {
-#ifdef _WIN32
-    static bool inited = false;
-    if (!inited)
-    {
-      WSADATA w;
-      if (WSAStartup(MAKEWORD(2, 2), &w) != 0)
-        return -1;
-      inited = true;
-    }
-#endif
     using_unicast_fallback = false;
     int s = (int)socket(AF_INET, SOCK_DGRAM, 0);
     if (s < 0)
@@ -1185,6 +1175,9 @@ namespace ndi_mdns
   private:
     DiscoverOptions opt;
     int sock = -1;
+#ifdef _WIN32
+    bool winsockStarted = false;
+#endif
     bool using_unicast_fallback = false;
     std::unordered_set<std::string> joined_ifaces;
 
@@ -1212,6 +1205,13 @@ namespace ndi_mdns
 
     void init_socket()
     {
+#ifdef _WIN32
+      // Each scan owns one Winsock reference, including when socket creation fails.
+      WSADATA data;
+      winsockStarted = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+      if (!winsockStarted)
+        return;
+#endif
       sock = mdns_socket_ipv4(using_unicast_fallback, opt);
     }
     void cleanup_socket()
@@ -1222,7 +1222,8 @@ namespace ndi_mdns
         sock = -1;
       }
 #ifdef _WIN32
-      WSACleanup();
+      if (winsockStarted)
+        WSACleanup();
 #endif
     }
   };
