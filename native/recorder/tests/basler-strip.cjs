@@ -21,9 +21,9 @@ const folder = fs.mkdtempSync(path.resolve(__dirname, '../build/strip-'));
 async function run() {
   let camera;
   for (let i = 0; i < 25 && !camera; i++) {
-    camera = call('get-camera-list').cameras.find(
-      (c) => c.basler && (!serial || c.address === serial),
-    );
+    camera = addon
+      .nativeVideoRecorder({ op: 'get-camera-list', scanBasler: true })
+      .cameras.find((c) => c.basler && (!serial || c.address === serial));
     if (!camera) await wait(400);
   }
   assert.ok(camera, 'Camera not found');

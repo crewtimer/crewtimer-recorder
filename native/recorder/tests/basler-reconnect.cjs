@@ -20,7 +20,9 @@ async function until(check) {
 
 async function run() {
   const camera = await until(() =>
-    call('get-camera-list').cameras?.find((c) => c.basler),
+    addon
+      .nativeVideoRecorder({ op: 'get-camera-list', scanBasler: true })
+      .cameras?.find((c) => c.basler),
   );
   for (const cancel of [false, true]) {
     const folder = fs.mkdtempSync(

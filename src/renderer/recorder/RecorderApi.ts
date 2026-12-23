@@ -157,6 +157,7 @@ export const queryCameraList = (rescan = false) => {
   return window.msgbus
     .sendMessage<RecorderMessage, CameraListResponse>('recorder', {
       op: 'get-camera-list',
+      scanBasler: getRecordingProps().protocol === 'BASLER',
       rescan,
     })
     .catch((e) => {
@@ -309,6 +310,9 @@ window.Util.onNativeMessage((nativeMessage: NativeMessage) => {
 
   // Handle the message based on the sender and content
   switch (sender) {
+    case 'camera-discovery':
+      // CameraMonitor handles discovery events.
+      break;
     case 'file-closed':
       // Video Review lists the new file now rather than at its next poll
       window.Util.multicastSend({

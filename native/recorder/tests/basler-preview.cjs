@@ -24,9 +24,11 @@ async function waitFor(read) {
 
 async function run() {
   const camera = await waitFor(() =>
-    call('get-camera-list').cameras?.find(
-      (item) => item.basler && (!serial || item.address === serial),
-    ),
+    addon
+      .nativeVideoRecorder({ op: 'get-camera-list', scanBasler: true })
+      .cameras?.find(
+        (item) => item.basler && (!serial || item.address === serial),
+      ),
   );
   const [width, height] = serial ? [1216, 900] : [640, 480];
   for (const rotation of [0, 90]) {

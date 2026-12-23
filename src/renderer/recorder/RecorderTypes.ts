@@ -36,7 +36,21 @@ export const defaultBasler: BaslerSettings = {
   mono: false,
 };
 
+export type SourceType = 'AIDA' | 'BASLER' | 'NDI';
+export type BaslerStatus = 'ok' | 'no-runtime' | 'not-built' | 'incompatible';
 export interface RecordingProps {
+  sourceType?: SourceType;
+  sourceSettings?: Partial<
+    Record<
+      SourceType,
+      {
+        camera: string;
+        protocol: string;
+        viscaPort: number;
+        rotation: RecordingProps['rotation'];
+      }
+    >
+  >;
   basler?: BaslerSettings;
   recordingFolder: string;
   recordingPrefix: string;
@@ -56,6 +70,7 @@ export interface RecordingProps {
 }
 
 export interface RecorderMessage {
+  scanBasler?: boolean;
   rescan?: boolean;
   op:
     | 'start-recording'
@@ -215,12 +230,16 @@ export interface RecordingLog extends HandlerResponse {
 }
 
 export interface CameraListResponse extends HandlerResponse {
+  baslerStatus?: BaslerStatus;
   baslerError?: string;
   /** False until the first camera search has finished. */
   initialScanComplete: boolean;
   /** True while a requested rescan has not yet finished. */
   rescanInProgress: boolean;
+  /** Native discovery is currently scanning, whether automatic or manual. */
+  searching: boolean;
   cameras: {
+    basler?: boolean;
     name: string;
     address: string;
   }[];

@@ -2,6 +2,7 @@
 #include "Controls.hpp"
 #include "nts_clock.hpp"
 #include "../CaptureHealth.hpp"
+#include <string>
 #include <type_traits>
 
 namespace nts {
@@ -52,4 +53,5 @@ static_assert(std::is_trivially_copyable_v<FrameView> &&
 using LoadAdapter = const Adapter* (*)() noexcept;
 inline constexpr const char* adapterEntry = "crewTimerBaslerV1";
 const Adapter* adapter();
+const char* adapterStatus(std::string& error);
 }

@@ -9,6 +9,9 @@
 #include <thread>
 #include <vector>
 
+#ifdef HAVE_BASLER
+#include "basler/Adapter.hpp"
+#endif
 #include "basler/FileClock.hpp"
 #include "FrameIntervalMonitor.hpp"
 #include "FrameProcessor.hpp"
@@ -118,8 +121,10 @@ private:
   // mdns
   std::condition_variable scanWake;
   bool scanRequested = false;
+  bool scanBasler = false;
   // True from a searchCameras() request until a scan started after it completes.
   bool rescanPending = false;
+  bool scanInProgress = false;
   bool initialScanComplete = false;
   int completedScans = 0;
   std::thread mdnsScanThread;
@@ -343,9 +348,10 @@ private:
     std::cout << "mDns Scan loop started" << std::endl;
     while (scanEnabled)
     {
-      bool requested;
+      bool requested, basler;
       {
         std::lock_guard<std::mutex> lock(scanMutex);
+        basler = scanBasler;
         requested = scanRequested;
         scanRequested = false;
       }
@@ -359,60 +365,78 @@ private:
         }
         requested = false;
       }
+      const auto nextScan = std::chrono::steady_clock::now() + std::chrono::seconds(5);
       if (!scanPaused || requested)
       {
-        // Reopen sockets on every scan to recover after network/permission changes.
-        // A fresh instance enumerates interfaces itself, so periodic
-        // re-enumeration is not needed.
-        ndi_mdns::DiscoverOptions opt;
-        opt.timeout = std::chrono::seconds(2);
-        opt.debug = false;
-        opt.reenumerate_interval_ms = 0;
-        ndi_mdns::NdiMdns mdns(opt);
-        auto ndilist = mdns.discover();
+        // Notify the UI on actual discovery, including automatic scans.
+        auto notifyScan = [basler](bool active) {
+          sendMessageToRenderer("camera-discovery",
+              std::make_shared<json>(json{{"basler", basler}, {"active", active}}));
+        };
+        {
+          std::lock_guard<std::mutex> lock(scanMutex);
+          if (basler != scanBasler) continue;
+          scanInProgress = true;
+        }
+        notifyScan(true);
         std::vector<VideoReader::CameraInfo> list;
-        for (auto &s : ndilist)
-        {
-          if (!s.ipv4.empty())
-          {
-            list.push_back(
-                VideoReader::CameraInfo(s.instance_label, s.ipv4[0], s.port));
-          }
-          std::cout << s.instance << " -> " << s.host << ":" << s.port << "\n";
-          std::cout << "NDI Source: " << s.instance_label << " [" << s.service << "." << s.domain << "] -> "
-                    << s.host << ":" << s.port << std::endl;
-          for (auto &ip : s.ipv4)
-            std::cout << "  A    " << ip << "\n";
-          for (auto &ip : s.ipv6)
-            std::cout << "  AAAA " << ip << "\n";
-          for (auto &kv : s.txt)
-            std::cout << "  TXT  " << kv << "\n";
-        }
-
         std::string baslerIssue;
+        if (!basler)
+        {
+          // Reopen sockets on every scan to recover after network/permission changes.
+          // A fresh instance enumerates interfaces itself, so periodic
+          // re-enumeration is not needed.
+          ndi_mdns::DiscoverOptions opt;
+          opt.timeout = std::chrono::seconds(2);
+          opt.debug = false;
+          opt.reenumerate_interval_ms = 0;
+          ndi_mdns::NdiMdns mdns(opt);
+          auto ndilist = mdns.discover();
+          for (auto &s : ndilist)
+          {
+            if (!s.ipv4.empty())
+            {
+              list.push_back(
+                  VideoReader::CameraInfo(s.instance_label, s.ipv4[0], s.port));
+            }
+            std::cout << s.instance << " -> " << s.host << ":" << s.port << "\n";
+            std::cout << "NDI Source: " << s.instance_label << " [" << s.service << "." << s.domain << "] -> "
+                      << s.host << ":" << s.port << std::endl;
+            for (auto &ip : s.ipv4)
+              std::cout << "  A    " << ip << "\n";
+            for (auto &ip : s.ipv6)
+              std::cout << "  AAAA " << ip << "\n";
+            for (auto &kv : s.txt)
+              std::cout << "  TXT  " << kv << "\n";
+          }
+        }
 #ifdef HAVE_BASLER
-        try
+        else
         {
-          auto devices = createBaslerReader()->getCameraList();
-          for (auto &device : devices)
-            device.basler = true;
-          list.insert(list.end(), devices.begin(), devices.end());
+          try
+          {
+            list = createBaslerReader()->getCameraList();
+            for (auto &device : list)
+              device.basler = true;
+          }
+          catch (const std::exception &ex)
+          {
+            baslerIssue = ex.what();
+          }
         }
-        catch (const std::exception &ex)
-        {
-          baslerIssue = ex.what();
-        }
-#else
-        baslerIssue = "This build does not include the Basler adapter.";
 #endif
         {
           std::unique_lock<std::mutex> lock(scanMutex);
+          scanInProgress = false;
+          // A source switch can happen while discovery is blocking.
+          if (basler != scanBasler)
+            continue;
           baslerError = std::move(baslerIssue);
           camList = list;
           completedScans++;
           // The first scan on a fresh macOS launch can come back empty while the
           // Local Network permission prompt is showing, so allow a second pass.
-          if (!list.empty() || completedScans >= 2)
+          if (basler || !list.empty() || completedScans >= 2)
           {
             initialScanComplete = true;
           }
@@ -421,9 +445,10 @@ private:
             rescanPending = false;
           }
         }
+        notifyScan(false);
       }
       std::unique_lock<std::mutex> lock(scanMutex);
-      scanWake.wait_for(lock, std::chrono::milliseconds(3000),
+      scanWake.wait_until(lock, nextScan,
                         [this] { return scanRequested || !scanEnabled; });
     }
 
@@ -515,10 +540,21 @@ public:
     return processor->splitAt(uint64_t(tsMilli) * 10000ULL) ? "OK" : "Ignored";
   }
 
-  void searchCameras()
+  void searchCameras(bool basler, bool force)
   {
     {
       std::lock_guard<std::mutex> lock(scanMutex);
+      if (basler != scanBasler)
+      {
+        scanBasler = basler;
+        scanInProgress = false;
+        camList.clear();
+        baslerError.clear();
+        initialScanComplete = false;
+        completedScans = 0;
+      }
+      else if (!force)
+        return;
       scanRequested = true;
       rescanPending = true;
     }
@@ -526,7 +562,8 @@ public:
   }
 
   std::vector<VideoReader::CameraInfo> getCameraList(bool &searchComplete,
-                                                     bool &rescanInProgress, std::string &baslerIssue)
+                                                     bool &rescanInProgress, bool &searching,
+                                                     std::string &baslerIssue)
   {
     // std::lock_guard<std::recursive_mutex> lock(controlMutex);
     // if (videoReader)
@@ -537,6 +574,7 @@ public:
     baslerIssue = baslerError;
     searchComplete = initialScanComplete;
     rescanInProgress = rescanPending;
+    searching = scanInProgress;
     return camList;
   }
 

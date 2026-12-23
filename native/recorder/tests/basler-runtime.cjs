@@ -13,8 +13,20 @@ async function check() {
   const addon = require(path.join(folder, addonName));
   try {
     const call = (op) => addon.nativeVideoRecorder({ op, props: {} });
+    const expected = {
+      installed: 'ok',
+      adapter: 'incompatible',
+      runtime: 'no-runtime',
+    }[mode];
+    const network = call('get-camera-list');
+    assert.equal(network.baslerStatus, expected);
+    assert.ok(!network.cameras.some((c) => c.basler));
     for (let i = 0; i < 100; ++i) {
-      const result = call('get-camera-list');
+      const result = addon.nativeVideoRecorder({
+        op: 'get-camera-list',
+        scanBasler: true,
+      });
+      assert.equal(result.baslerStatus, expected);
       assert.equal(result.status, 'OK');
       if (result.initialScanComplete) {
         assert.equal(
@@ -28,6 +40,7 @@ async function check() {
             mode === 'adapter' ? /adapter missing/ : /pylon runtime/,
           );
         assert.equal(call('recording-status').status, 'OK');
+        assert.ok(!call('get-camera-list').cameras.some((c) => c.basler));
         console.log('PASS', mode, result.baslerError || 'emulator discovered');
         return;
       }

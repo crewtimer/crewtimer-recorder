@@ -35,17 +35,24 @@ import ValidationPanel from './ValidationPanel';
 import CaptureHealthPanel from './CaptureHealthPanel';
 import ViscaControlPanel from '../visca/ViscaControlPanel';
 import { ZoomCalibrationWizard } from '../visca/ZoomCalibration';
-import { useZoomCalibrationCamera, useViscaIP } from '../visca/ViscaState';
+import {
+  useZoomCalibrationCamera,
+  useViscaIP,
+  useViscaPort,
+} from '../visca/ViscaState';
 import { useSelectedPage } from '../pages/SelectedPage';
 import {
   refreshCameraList,
   useBaslerError,
+  useBaslerStatus,
   useCameraList,
+  useSearching,
   useInitialCameraSearchComplete,
 } from './CameraMonitor';
 import { ViscaPortSelector } from '../visca/ViscaPortSelector';
 import BaslerPanel from './BaslerPanel';
-import type { BaslerLimits } from './RecorderTypes';
+import { sourceOf, switchSource } from './SourceSelection';
+import type { BaslerLimits, SourceType, BaslerStatus } from './RecorderTypes';
 import RotationSelector from './RotationSelector';
 import { RegattaSettings } from './RegattaSettings';
 import { startPreview, stopPreview, updateSettings } from './RecorderApi';
@@ -117,47 +124,34 @@ const FIRST_FRAME_TIMEOUT_MS = 10000;
 /** A running stream with no new frame for this long has stopped. */
 const FRAME_STALL_TIMEOUT_MS = 3000;
 
-/** Give up waiting on a requested rescan after this long. */
-const RESCAN_TIMEOUT_MS = 10000;
+const SearchLabel = ({ searching }: { searching: boolean }) => (
+  <>
+    <span style={{ visibility: searching ? 'hidden' : 'visible' }}>
+      Search now
+    </span>
+    {searching && (
+      <CircularProgress
+        aria-label="Searching for cameras"
+        size={18}
+        sx={{ position: 'absolute', color: 'primary.main' }}
+      />
+    )}
+  </>
+);
 
-/**
- * Asks for a camera search now and reports until it finishes. The periodic search pauses while
- * a camera is previewing, to keep the network quiet, so this is how a newly added camera is found.
- */
 const useCameraSearch = () => {
-  const [searching, setSearching] = useState(false);
-  useEffect(() => {
-    if (!searching) return undefined;
-    // Poll until the native side reports the requested scan has finished.
-    const started = Date.now();
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = () => {
-      timer = setTimeout(async () => {
-        const pending = await refreshCameraList();
-        if (cancelled) return;
-        if (pending && Date.now() - started < RESCAN_TIMEOUT_MS) {
-          poll();
-        } else {
-          setSearching(false);
-        }
-      }, 1000);
-    };
-    poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [searching]);
-  const search = () => {
-    setSearching(true);
-    refreshCameraList(true);
+  const [active] = useSearching();
+  const [status] = useBaslerStatus();
+  const [props] = useRecordingProps();
+  const unavailable = props.protocol === 'BASLER' && status && status !== 'ok';
+  return {
+    searching: active && !unavailable,
+    search: () => refreshCameraList(true),
   };
-  return { searching, search };
 };
 
-const baslerMessage = (issue: string) => {
-  if (!issue.includes('pylon runtime')) return issue;
+const baslerMessage = (issue: string, status?: BaslerStatus) => {
+  if (!issue || status !== 'no-runtime') return issue;
   return (
     <>
       {issue}
@@ -177,14 +171,24 @@ const baslerMessage = (issue: string) => {
   );
 };
 
+const discoveryHint: Record<SourceType, string> = {
+  AIDA: 'Check that the AIDA camera is powered on and connected to the same network. Enable NDI discovery even when using SRT.',
+  NDI: 'Check that the NDI source is running and connected to the same network.',
+  BASLER:
+    'Check that the Basler camera is powered on and connected by Ethernet.',
+};
+
 const NoCamera: React.FC<{
+  source: SourceType;
+  cameraSearch: ReturnType<typeof useCameraSearch>;
   selectedCamera: string;
   cameras: Camera[];
   onSelect: (name: string) => void;
   /** The camera is on the network but its video stopped. */
   noVideo?: boolean;
   baslerIssue?: string;
-  genericBasler?: boolean;
+  baslerStatus?: BaslerStatus;
+
   retryBasler?: () => void;
 }> = ({
   selectedCamera,
@@ -193,11 +197,16 @@ const NoCamera: React.FC<{
   noVideo,
   retryBasler,
   baslerIssue = '',
-  genericBasler,
+  baslerStatus,
+  source,
+  cameraSearch,
 }) => {
   // Discovery is slow on first launch; avoid flashing the macOS permission hint
   const [hintReady, setHintReady] = useState(false);
-  const { searching, search } = useCameraSearch();
+  const { searching, search } = cameraSearch;
+  const [isRecording] = useIsRecording();
+  const needsBaslerCamera = source === 'BASLER' && !selectedCamera;
+  const canSearch = !isRecording && (!baslerStatus || baslerStatus === 'ok');
   useEffect(() => {
     const timer = setTimeout(() => setHintReady(true), 6000);
     return () => clearTimeout(timer);
@@ -225,27 +234,27 @@ const NoCamera: React.FC<{
         {!noVideo &&
           (baslerIssue
             ? 'Basler unavailable'
-            : genericBasler
+            : needsBaslerCamera
               ? 'Select a Basler camera'
               : selectedCamera
                 ? `${selectedCamera} isn't on the network`
                 : 'No camera selected')}
       </Typography>
       <Typography color="text.secondary" sx={{ maxWidth: 540 }}>
-        {baslerMessage(baslerIssue) ||
-          (genericBasler &&
-            'Connect a Basler GigE camera and select it from the Camera list.') ||
-          (retryBasler
-            ? 'Check camera power and the Ethernet connection, then retry the preview.'
-            : isMac
-              ? 'Check that the camera is powered and on the same network as this Mac, and that Local Network access is allowed for this app.'
-              : 'Check that the camera is powered and on the same network as this PC, and that Windows Firewall allows NDI and SRT.')}{' '}
-        {!genericBasler &&
-          !baslerIssue &&
-          !retryBasler &&
+        {baslerMessage(baslerIssue, baslerStatus) ||
           (noVideo
-            ? 'The recorder reconnects automatically when video returns.'
-            : 'Cameras are searched for every 5 seconds.')}
+            ? retryBasler
+              ? 'Check camera power and the Ethernet connection, then retry the preview.'
+              : 'The recorder reconnects automatically when video returns.'
+            : !selectedCamera && cameras.length
+              ? 'Select a camera from the list.'
+              : discoveryHint[source])}
+        {!noVideo &&
+          !baslerIssue &&
+          canSearch &&
+          (selectedCamera || !cameras.length) && (
+            <> Discovery retries automatically every 5 seconds.</>
+          )}
       </Typography>
       <Stack direction="row" gap={1} flexWrap="wrap" justifyContent="center">
         {retryBasler && (
@@ -255,24 +264,29 @@ const NoCamera: React.FC<{
         )}
         <Button
           variant={retryBasler ? 'outlined' : 'contained'}
-          disabled={searching}
+          aria-busy={searching}
+          disabled={searching || !canSearch}
           onClick={search}
         >
-          {searching ? 'Searching…' : 'Search again'}
+          <SearchLabel searching={searching} />
         </Button>
-        {!baslerIssue && isMac && hintReady && cameras.length === 0 && (
-          <Button
-            variant="outlined"
-            onClick={() =>
-              window.open(
-                'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
-                '_blank',
-              )
-            }
-          >
-            Open Local Network settings
-          </Button>
-        )}
+        {source !== 'BASLER' &&
+          !baslerIssue &&
+          isMac &&
+          hintReady &&
+          cameras.length === 0 && (
+            <Button
+              variant="outlined"
+              onClick={() =>
+                window.open(
+                  'x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork',
+                  '_blank',
+                )
+              }
+            >
+              Open Local Network settings
+            </Button>
+          )}
         <CameraChoices
           cameras={
             retryBasler
@@ -286,8 +300,6 @@ const NoCamera: React.FC<{
   );
 };
 
-const baslerSource = '__basler_source__';
-
 const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
   showPreview = true,
 }) => {
@@ -296,7 +308,11 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
   const basler = recordingProps.protocol === 'BASLER';
   const [limits, setLimits] = useState<BaslerLimits>();
   const [zoomCalibrationCamera] = useZoomCalibrationCamera();
-  const [cameraList] = useCameraList();
+  const source = sourceOf(recordingProps);
+  const [viscaPort, setViscaPort] = useViscaPort();
+  const [baslerStatus] = useBaslerStatus();
+  const [discovered] = useCameraList();
+  const cameraList = discovered.filter((c) => Boolean(c.basler) === basler);
   const [baslerError] = useBaslerError();
   const baslerIssue = basler ? baslerError : '';
   const [initialSearchComplete] = useInitialCameraSearchComplete();
@@ -346,27 +362,18 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
     });
   };
 
+  const selectSource = (next: SourceType) => {
+    if (next === source || isRecording) return;
+    const { settings, port } = switchSource(recordingProps, viscaPort, next);
+    setRecordingPropsPending(true);
+    setRecordingProps(settings);
+    if (next !== 'BASLER') setViscaPort(port);
+  };
+
   const selectCamera = (name: string) => {
     setRecordingPropsPending(true);
-    if (name === baslerSource) {
-      setRecordingProps({
-        ...recordingProps,
-        protocol: 'BASLER',
-        networkCamera: '',
-      });
-      return;
-    }
     const camera = cameraList.find((c) => c.name === name);
-    const previous = recordingProps.protocol;
-    setRecordingProps({
-      ...recordingProps,
-      networkCamera: name,
-      protocol: camera?.basler
-        ? 'BASLER'
-        : previous === 'BASLER'
-          ? 'SRT'
-          : previous,
-    });
+    setRecordingProps({ ...recordingProps, networkCamera: name });
     if (camera?.address === CAMERA_FALLBACK_IP) {
       showCameraFallbackDialog();
     }
@@ -379,8 +386,8 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
   };
 
   const selectedCamera = recordingProps.networkCamera;
-  const genericBasler = basler && !selectedCamera;
-  const hasBasler = cameraList.some((camera) => camera.basler);
+  const needsBaslerCamera = basler && !selectedCamera;
+  const hasBasler = basler && cameraList.length > 0;
   const camFound = cameraList.some((c) => c.name === selectedCamera);
 
   // After the stream drops the native side keeps returning its last frame, so a camera
@@ -520,8 +527,10 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
             </BusyMessage>
           ) : (
             <NoCamera
+              source={source}
+              cameraSearch={cameraSearch}
+              baslerStatus={basler ? baslerStatus : undefined}
               baslerIssue={baslerIssue}
-              genericBasler={genericBasler}
               selectedCamera={selectedCamera}
               cameras={cameraList}
               onSelect={selectCamera}
@@ -551,6 +560,8 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
                 selectedCamera={selectedCamera}
                 cameras={cameraList}
                 onSelect={selectCamera}
+                source={source}
+                cameraSearch={cameraSearch}
                 noVideo
                 retryBasler={
                   basler && !isRecording
@@ -590,12 +601,33 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
 
           {page === '/source' && (
             <Panel title="Source" aside={restartNote}>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Source Type"
+                value={basler && baslerStatus === 'not-built' ? '' : source}
+                disabled={isRecording}
+                onChange={(e) => selectSource(e.target.value as SourceType)}
+              >
+                <MenuItem value="AIDA">AIDA</MenuItem>
+                {baslerStatus !== 'not-built' && (
+                  <MenuItem value="BASLER">
+                    {baslerStatus === 'no-runtime'
+                      ? 'Basler — pylon not installed'
+                      : baslerStatus === 'incompatible'
+                        ? 'Basler — unavailable'
+                        : 'Basler GigE'}
+                  </MenuItem>
+                )}
+                <MenuItem value="NDI">NDI (generic)</MenuItem>
+              </TextField>
               <Stack direction="row" alignItems="flex-start" gap={1}>
                 <TextField
                   select
                   label="Camera"
                   size="small"
-                  value={genericBasler ? baslerSource : selectedCamera}
+                  value={selectedCamera}
                   onChange={(e) => selectCamera(e.target.value)}
                   error={
                     initialSearchComplete &&
@@ -605,21 +637,18 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
                   helperText={
                     !initialSearchComplete
                       ? 'Searching for cameras…'
-                      : genericBasler
-                        ? baslerMessage(baslerIssue) ||
+                      : needsBaslerCamera
+                        ? baslerMessage(baslerIssue, baslerStatus) ||
                           (hasBasler
                             ? 'Select a Basler camera from the list.'
-                            : 'Searching for Basler cameras every 5 s.')
+                            : 'No Basler cameras found.')
                         : !camFound && selectedCamera
-                          ? baslerMessage(baslerIssue) ||
-                            'Not found on the network. Searching every 5 s.'
+                          ? baslerMessage(baslerIssue, baslerStatus) ||
+                            'Camera not found on the network.'
                           : undefined
                   }
                   fullWidth
                 >
-                  {(!hasBasler || genericBasler) && (
-                    <MenuItem value={baslerSource}>Basler GigE</MenuItem>
-                  )}
                   {cameraList.map((c) => (
                     <MenuItem key={c.name} value={c.name}>
                       {cameraLabel(c)}
@@ -634,59 +663,60 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
                 <Tooltip
                   describeChild
                   title={
-                    isRecording
-                      ? 'Searching is paused while recording'
-                      : 'Search the network for cameras now. While a camera is previewing, the regular search pauses, so use this after adding a camera.'
+                    basler && baslerIssue
+                      ? baslerIssue
+                      : isRecording
+                        ? 'Searching is paused while recording'
+                        : 'Search immediately. Automatic discovery pauses during preview.'
                   }
                 >
                   <span>
                     <Button
                       variant="outlined"
-                      disabled={cameraSearch.searching || isRecording}
+                      aria-busy={cameraSearch.searching}
+                      disabled={
+                        cameraSearch.searching ||
+                        isRecording ||
+                        (basler && !!baslerStatus && baslerStatus !== 'ok')
+                      }
                       onClick={cameraSearch.search}
                       sx={{ height: 40, whiteSpace: 'nowrap' }}
                     >
-                      {cameraSearch.searching ? 'Searching…' : 'Search'}
+                      <SearchLabel searching={cameraSearch.searching} />
                     </Button>
                   </span>
                 </Tooltip>
               </Stack>
-              <Stack direction="row" alignItems="flex-end" gap={1.5}>
-                <Box sx={{ flex: 1 }}>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    component="div"
-                    id="protocol-label"
-                  >
-                    Protocol
-                  </Typography>
-                  <ToggleButtonGroup
-                    exclusive
-                    fullWidth
-                    size="small"
-                    color="primary"
-                    aria-labelledby="protocol-label"
-                    value={recordingProps.protocol}
-                    onChange={(_, value) => selectProtocol(value)}
-                    sx={{ height: 40 }}
-                  >
-                    {recordingProps.protocol === 'BASLER' ? (
-                      <ToggleButton value="BASLER">Basler GigE</ToggleButton>
-                    ) : (
-                      [
-                        <ToggleButton key="NDI" value="NDI">
-                          NDI
-                        </ToggleButton>,
-                        <ToggleButton key="SRT" value="SRT">
-                          SRT
-                        </ToggleButton>,
-                      ]
-                    )}
-                  </ToggleButtonGroup>
-                </Box>
-                {recordingProps.protocol !== 'BASLER' && <ViscaPortSelector />}
-              </Stack>
+              {!basler && (
+                <Stack direction="row" alignItems="flex-end" gap={1.5}>
+                  {source === 'AIDA' && (
+                    <Box sx={{ flex: 1 }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        component="div"
+                        id="protocol-label"
+                      >
+                        Protocol
+                      </Typography>
+                      <ToggleButtonGroup
+                        exclusive
+                        fullWidth
+                        size="small"
+                        color="primary"
+                        aria-labelledby="protocol-label"
+                        value={recordingProps.protocol}
+                        onChange={(_, value) => selectProtocol(value)}
+                        sx={{ height: 40 }}
+                      >
+                        <ToggleButton value="NDI">NDI</ToggleButton>
+                        <ToggleButton value="SRT">SRT</ToggleButton>
+                      </ToggleButtonGroup>
+                    </Box>
+                  )}
+                  <ViscaPortSelector />
+                </Stack>
+              )}
               {basler ? (
                 <BaslerPanel
                   key={selectedCamera}

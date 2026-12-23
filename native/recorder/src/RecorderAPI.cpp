@@ -523,14 +523,24 @@ nativeVideoRecorder(const Napi::CallbackInfo &info)
 
       if (videoController)
       {
-        if (args.Get("rescan").ToBoolean().Value())
-        {
-          videoController->searchCameras();
-        }
+        videoController->searchCameras(args.Get("scanBasler").ToBoolean().Value(),
+                                       args.Get("rescan").ToBoolean().Value());
         bool initialScanComplete = false;
         bool rescanInProgress = false;
+        bool searching = false;
         std::string baslerIssue;
-        auto cameras = videoController->getCameraList(initialScanComplete, rescanInProgress, baslerIssue);
+        auto cameras = videoController->getCameraList(initialScanComplete, rescanInProgress, searching, baslerIssue);
+        ret.Set("searching", Napi::Boolean::New(env, searching));
+        // Check the cached adapter independently of camera enumeration.
+#ifdef HAVE_BASLER
+        std::string loaderError;
+        const char *baslerStatus = nts::adapterStatus(loaderError);
+        if (!loaderError.empty()) baslerIssue = loaderError;
+#else
+        const char *baslerStatus = "not-built";
+        baslerIssue = "This build does not include the Basler adapter.";
+#endif
+        ret.Set("baslerStatus", Napi::String::New(env, baslerStatus));
         if (!baslerIssue.empty()) ret.Set("baslerError", Napi::String::New(env, baslerIssue));
         ret.Set("initialScanComplete", Napi::Boolean::New(env, initialScanComplete));
         ret.Set("rescanInProgress", Napi::Boolean::New(env, rescanInProgress));
