@@ -15,6 +15,8 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
   PLATFORM="mac"
   TARGET="darwin"
   ARCH_FLAGS="x86_64 arm64"
+  # Oldest supported macOS; matches the target node-gyp links the recorder with
+  export MACOSX_DEPLOYMENT_TARGET="13.5"
 elif [[ "$OSTYPE" == "cygwin" || "$OSTYPE" == "msys" || "$OSTYPE" == "win32" || "$OS" == "Windows"* ]]; then
   PLATFORM="win"
   TARGET="win64"
@@ -23,6 +25,24 @@ elif [[ "$OSTYPE" == "cygwin" || "$OSTYPE" == "msys" || "$OSTYPE" == "win32" || 
   PLATFORM_FLAGS="--toolchain=msvc"
 else
   PLATFORM="linux"
+fi
+
+if [[ "$PLATFORM" == "win" ]] && ! command -v cl.exe > /dev/null; then
+  # CMake locates Visual Studio by itself, so without this check SRT builds and
+  # FFmpeg's configure then fails with a misleading error.
+  echo "ERROR: cl.exe not found on PATH. Start this shell from a Command Prompt where" >&2
+  echo "scripts\\vs2026.cmd was called, or use scripts\\Cygwin-vstudio.bat. See README.md (Windows Toolchain)." >&2
+  exit 1
+fi
+
+if [[ "$PLATFORM" == "win" && -n "${CMAKE_GENERATOR:-}" ]]; then
+  # CMake silently falls back to another Visual Studio if it doesn't know the generator.
+  CMAKE_HELP=$(cmake --help)
+  if [[ "$CMAKE_HELP" != *"$CMAKE_GENERATOR"* ]]; then
+    echo "ERROR: $(command -v cmake) ($(cmake --version | head -1)) does not support" >&2
+    echo "\"$CMAKE_GENERATOR\". Visual Studio 2026 needs CMake 4.2 or newer." >&2
+    exit 1
+  fi
 fi
 
 if [[ "$OSTYPE" == "msys" ]]; then
@@ -141,16 +161,18 @@ for ARCH in $ARCH_FLAGS; do
         --arch="$ARCH"
         --extra-cflags="-arch $ARCH"
         --extra-ldflags="-arch $ARCH"
+        # static libsrt is C++ and needs -lc++ from its Libs.private
+        --pkg-config-flags=--static
       )
     fi
 
     # Build and install SRT for this arch if needed
     SRT_LIB=libsrt.a
     if [[ "$PLATFORM" == "win" ]]; then SRT_LIB=srt_static.lib; fi
-    if [ ! -f "${INSTALL_DIR}-${ARCH}/lib/$SRT_LIB" ]; then
+    if [[ "${1:-}" == "--force" ]] || [ ! -f "${INSTALL_DIR}-${ARCH}/lib/$SRT_LIB" ]; then
       echo "Building SRT for $ARCH..."
-      mkdir -p "${BASE_BUILD_DIR}/srt-build-${FFMPEG_VERSION}-${ARCH}"
-      pushd "${BASE_BUILD_DIR}/srt-build-${FFMPEG_VERSION}-${ARCH}" > /dev/null
+      mkdir -p "${BASE_BUILD_DIR}/srt-build-${PLATFORM}-${FFMPEG_VERSION}-${ARCH}"
+      pushd "${BASE_BUILD_DIR}/srt-build-${PLATFORM}-${FFMPEG_VERSION}-${ARCH}" > /dev/null
       cmake_args=(
         -DCMAKE_INSTALL_PREFIX=${INSTALL_DIR}-${ARCH}
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
@@ -161,6 +183,8 @@ for ARCH in $ARCH_FLAGS; do
         -DENABLE_STATIC=ON
         -DCMAKE_BUILD_TYPE=Release
       )
+      # Discard any cached CMake configuration (needs CMake 3.24+)
+      if [[ "${1:-}" == "--force" ]]; then cmake_args+=(--fresh); fi
       if [[ "$PLATFORM" == "win" ]]; then
         # SRT's CMake ignores CMAKE_MSVC_RUNTIME_LIBRARY (pre-CMP0091 project), so force the
         # static runtime via flags. Dash form: Git Bash would rewrite /MT into a path.
@@ -172,7 +196,8 @@ for ARCH in $ARCH_FLAGS; do
       fi
       # allow platform-specific flags
       if [[ "$PLATFORM" == "mac" ]]; then
-        cmake "${SRT_SRC_DIR}" -DENABLE_ENCRYPTION=OFF -DCMAKE_OSX_ARCHITECTURES=${ARCH} "${cmake_args[@]}"
+        cmake "${SRT_SRC_DIR}" -DENABLE_ENCRYPTION=OFF -DCMAKE_OSX_ARCHITECTURES=${ARCH} \
+          -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" "${cmake_args[@]}"
       elif [[ "$PLATFORM" == "win" ]]; then
         cmake "${SRT_SRC_DIR}" -A x64 -DENABLE_ENCRYPTION=OFF "${cmake_args[@]}"
       else
@@ -209,9 +234,12 @@ for ARCH in $ARCH_FLAGS; do
 
     EXTRA_CFLAGS="-I${INSTALL_DIR}-${ARCH}/include"
     EXTRA_LDFLAGS="-L${INSTALL_DIR}-${ARCH}/lib"
-    if [[ "$OSTYPE" == "msys" ]]; then
-      # --extra-ldflags is passed to link.exe untranslated, so use its own option
+    if [[ "$PLATFORM" == "win" ]]; then
+      # --extra-ldflags is passed to link.exe untranslated, so use its own option.
+      # FFmpeg 9 fails configure if link.exe warns about an unknown one such as -L.
       EXTRA_LDFLAGS="-libpath:${INSTALL_DIR}-${ARCH}/lib"
+    fi
+    if [[ "$OSTYPE" == "msys" ]]; then
       CONFIGURE_OPTIONS+=(
         --pkg-config="$PKG_CONFIG_EXE"
         --disable-programs
