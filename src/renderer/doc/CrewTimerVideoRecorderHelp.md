@@ -24,6 +24,10 @@ For more help beyond this document, visit the [CrewTimer Video Recorder website]
 9. Use the camera web page (see step 4) to control camera aspects such as zoom, focus, aperature, and exposure as needed.
 10. Use the camera web interface presets to quickly change configurations.
 
+## Nerd mode
+
+Choose **Nerd mode** in the menu to open a diagnostics tab alongside the live preview. It shows signal health, timestamp validation and, for Basler cameras, capture health. Switching tabs keeps validation running. Export the CSV before turning Nerd mode off to keep your results.
+
 ## Camera Selection
 
 All SRT and NDI capable cameras should work with CrewTimer Video Recorder.  However, some low end cameras provide unreliable frame timing.

@@ -11,4 +11,5 @@ export const SETTINGS_PAGES = [
   '/index.html',
   '/recording',
   '/source',
+  '/nerd',
 ];

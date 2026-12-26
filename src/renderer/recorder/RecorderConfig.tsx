@@ -464,7 +464,7 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
     </Typography>
   );
 
-  const showCameraControls = !['/recording', '/source'].includes(page);
+  const showCameraControls = !['/recording', '/source', '/nerd'].includes(page);
 
   return (
     <Box
@@ -585,9 +585,14 @@ const RecorderConfig: React.FC<{ showPreview?: boolean }> = ({
             gap: 2,
           }}
         >
-          {nerdMode && <SignalHealth connected={camFound} />}
-          {nerdMode && basler && <CaptureHealthPanel />}
-          {nerdMode && <ValidationPanel />}
+          {/* Keep sampling and retain the CSV archive while other tabs are active. */}
+          {nerdMode && (
+            <Box sx={{ display: page === '/nerd' ? 'contents' : 'none' }}>
+              <SignalHealth connected={camFound} />
+              {basler && <CaptureHealthPanel />}
+              <ValidationPanel />
+            </Box>
+          )}
 
           {showCameraControls &&
             (basler ? (

@@ -6,7 +6,7 @@ import { useFirebaseDatum } from '../util/UseFirebase';
 import { setDialogConfig } from './ConfirmDialog';
 import { StartButton } from './StartButton';
 import { DiskStatus } from './DiskStatus';
-import { useRecordingProps } from '../recorder/RecorderData';
+import { useNerdMode, useRecordingProps } from '../recorder/RecorderData';
 import { SETTINGS_PAGES, useSelectedPage } from '../pages/SelectedPage';
 import { compareVersions } from '../util/Version';
 
@@ -15,6 +15,7 @@ const RELEASES_URL =
 
 export function TopBar() {
   const [page, setSelectedPage] = useSelectedPage();
+  const [nerdMode] = useNerdMode();
   const [{ waypoint }] = useRecordingProps();
   const latestVersion =
     useFirebaseDatum<string, string>(
@@ -29,7 +30,8 @@ export function TopBar() {
 
   // Help and Privacy are reached from the menu and select no tab
   let tab: string | false = false;
-  if (['/recording', '/source', '/log'].includes(page)) tab = page;
+  if (nerdMode && page === '/nerd') tab = page;
+  else if (['/recording', '/source', '/log'].includes(page)) tab = page;
   else if (SETTINGS_PAGES.includes(page)) tab = '/';
 
   return (
@@ -121,6 +123,7 @@ export function TopBar() {
         <Tab value="/" label="Camera" />
         <Tab value="/recording" label="Recording" />
         <Tab value="/source" label="Source" />
+        {nerdMode && <Tab value="/nerd" label="Nerd mode" />}
         <Tab value="/log" label="Event log" />
       </Tabs>
     </Box>

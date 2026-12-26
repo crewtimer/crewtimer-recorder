@@ -36,7 +36,7 @@ const themeModeIcon = {
 };
 
 const HamburgerMenu = () => {
-  const [, setSelectedPage] = useSelectedPage();
+  const [page, setSelectedPage] = useSelectedPage();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [viscaIP] = useViscaIP();
   const [themeMode, setThemeMode] = useThemeMode();
@@ -115,7 +115,9 @@ const HamburgerMenu = () => {
         <MenuItem
           onClick={() => {
             handleClose();
+            if (nerdMode && page === '/nerd') setSelectedPage('/');
             setNerdMode(!nerdMode);
+            if (!nerdMode) setSelectedPage('/nerd');
           }}
         >
           <ListItemIcon>
