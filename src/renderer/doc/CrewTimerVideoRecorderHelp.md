@@ -24,6 +24,12 @@ For more help beyond this document, visit the [CrewTimer Video Recorder website]
 9. Use the camera web page (see step 4) to control camera aspects such as zoom, focus, aperature, and exposure as needed.
 10. Use the camera web interface presets to quickly change configurations.
 
+## Windows Time
+
+If the Event log shows a Windows Time warning, choose **Recheck** to refresh it. On a standalone PC with incompatible settings, stop recording and choose **Apply fix**. Review the proposed changes before accepting the administrator prompt. Setup checks access to time.cloudflare.com, saves the original configuration, then restarts Windows Time. The PC clock can jump. Wait for a fresh sync before recording.
+
+Keep your existing configuration if you use a dedicated time server or other clock software. For a managed PC, contact your administrator. Repeat repairs preserve the original backup. To restore the configuration from before the first setup (or roll back an interrupted repair), stop recording and run the repository's scripts/WindowsTime.ps1 with the -Restore option in an administrator PowerShell window.
+
 ## Nerd mode
 
 Choose **Nerd mode** in the menu to open a diagnostics tab alongside the live preview. It shows signal health, timestamp validation and, for Basler cameras, capture health. Switching tabs keeps validation running. Export the CSV before turning Nerd mode off to keep your results.

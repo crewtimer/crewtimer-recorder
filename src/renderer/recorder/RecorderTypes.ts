@@ -220,6 +220,7 @@ export const DefaultRecordingProps: RecordingProps = {
 };
 
 export interface RecordingLogEntry {
+  canFixTime?: boolean;
   tsMilli: number;
   subsystem: string;
   message: string;

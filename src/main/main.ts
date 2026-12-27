@@ -31,6 +31,7 @@ import './msgbus/msgbus-main';
 import { stopRecorder, initRecorder } from './recorder/recorder-main';
 import { setMainWindow } from './mainWindow';
 import './util/fileops-handler';
+import { reportTime } from './util/windows-time-handler';
 import { checkWindowsTime } from './util/windows-time';
 import { sendRecorderExit } from './util/status-handler';
 import { onPropertyChange } from '../renderer/store/StoreUtil';
@@ -141,23 +142,18 @@ const createWindow = async () => {
       // Keep polling recorder status and reporting health while the window
       // is hidden behind Video Review or minimized.
       backgroundThrottling: false,
-      preload: app.isPackaged
-        ? path.join(__dirname, 'preload.js')
-        : path.join(__dirname, '../../.erb/dll/preload.js'),
+      preload:
+        app.isPackaged || process.env.NODE_ENV === 'production'
+          ? path.join(__dirname, 'preload.js')
+          : path.join(__dirname, '../../.erb/dll/preload.js'),
     },
   });
 
   setMainWindow(mainWindow);
 
   mainWindow.webContents.once('did-finish-load', () => {
-    checkWindowsTime((message) => {
-      const subsystem = 'Windows Time';
-      console.log(`Event: ${subsystem}: ${message}`);
-      mainWindow?.webContents.send('native-message', {
-        sender: 'sysevent',
-        content: { tsMilli: Date.now(), subsystem, message },
-      });
-    });
+    if (process.platform === 'win32')
+      checkWindowsTime().then(reportTime).catch(console.error);
   });
 
   mainWindow.loadURL(resolveHtmlPath('index.html'));

@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { assessTime } from './windows-time';
+import { assessTime, assessRepair } from './windows-time';
 
 const healthy = {
   running: true,
@@ -60,5 +60,33 @@ test('fails unknown, stale and unsynchronized status without claiming success', 
     healthy.status.replace('Error: 0', 'Error: 5'),
   ].forEach((status) =>
     expect(assessTime({ ...healthy, status })).toMatch(/^Warning/),
+  );
+});
+
+describe('Windows Time repair eligibility', () => {
+  const defaults = {
+    ...healthy,
+    peers: 'time.windows.com,0x9',
+    min: 10,
+    max: 15,
+  };
+  test('offers the fix for the default Windows peer and for a stopped service', () => {
+    expect(assessRepair({ ...defaults, pendingRepair: false }).canFix).toBe(
+      true,
+    );
+    expect(assessRepair({ ...healthy, running: false }).canFix).toBe(true);
+  });
+  test.each([
+    healthy,
+    { ...healthy, status: '' },
+    { ...defaults, managed: true },
+    { ...defaults, timeSync: true },
+    { ...defaults, otherConfigured: true },
+    { ...defaults, pendingRepair: true },
+  ])(
+    'does not override a healthy, managed, interrupted or externally timed PC',
+    (config) => {
+      expect(assessRepair(config).canFix).toBe(false);
+    },
   );
 });

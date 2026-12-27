@@ -19,6 +19,7 @@ declare global {
       openFileExplorer(path: string): Promise<string>;
       openLogFolder(): Promise<string>;
       multicastSend(msg: object): Promise<void>;
+      windowsTime(action: 'check' | 'apply'): Promise<void>;
       getDiskUsage(folder: string): Promise<DiskUsage>;
       getFilesInDirectory(dirPath: string): Promise<DirListReturn>;
       deleteFile(filename: string): Promise<CloseFileReturn>;

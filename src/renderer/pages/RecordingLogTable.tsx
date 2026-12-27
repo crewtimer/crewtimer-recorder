@@ -19,7 +19,7 @@ import { alpha } from '@mui/material/styles';
 import SearchIcon from '@mui/icons-material/Search';
 import { showErrorDialog } from '../components/ErrorDialog';
 import { clearEventCounts } from '../recorder/EventCounts';
-import { useSystemLog } from '../recorder/RecorderData';
+import { useIsRecording, useSystemLog } from '../recorder/RecorderData';
 import { RecordingLogEntry } from '../recorder/RecorderTypes';
 import { monoFont } from '../components/Panel';
 import { setToast } from '../components/Toast';
@@ -95,6 +95,20 @@ const RecordingLogTable: React.FC = () => {
   const entries = log.filter((entry) => entry.subsystem !== 'Debug').reverse();
   const [filter, setFilter] = useState(filters[0]);
   const [search, setSearch] = useState('');
+
+  const [recording] = useIsRecording();
+  const [checking, setChecking] = useState(false);
+  const clock = entries.find((e) => e.subsystem === 'Windows Time');
+  const timeAction = async (action: 'check' | 'apply') => {
+    setChecking(true);
+    try {
+      await window.Util.windowsTime(action);
+    } catch (err) {
+      showErrorDialog(String(err));
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const needle = search.toLowerCase();
   const rows = entries.filter(
@@ -224,6 +238,44 @@ const RecordingLogTable: React.FC = () => {
                   </TableCell>
                   <TableCell sx={{ fontFamily: monoFont, fontSize: 13 }}>
                     {formatMessage(entry)}
+                    {entry === clock &&
+                      window.platform.platform === 'win32' &&
+                      level === 'Warning' && (
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          gap={1}
+                          mt={1}
+                        >
+                          {entry.canFixTime && (
+                            <Button
+                              variant="outlined"
+                              size="small"
+                              disabled={recording || checking}
+                              onClick={() => timeAction('apply')}
+                            >
+                              Apply fix
+                            </Button>
+                          )}
+                          <Button
+                            size="small"
+                            disabled={checking}
+                            onClick={() => timeAction('check')}
+                          >
+                            Recheck
+                          </Button>
+                          {checking && (
+                            <Typography variant="caption">
+                              Checking Windows Time…
+                            </Typography>
+                          )}
+                          {recording && entry.canFixTime && (
+                            <Typography variant="caption">
+                              Stop recording to apply the fix.
+                            </Typography>
+                          )}
+                        </Stack>
+                      )}
                   </TableCell>
                 </TableRow>
               );

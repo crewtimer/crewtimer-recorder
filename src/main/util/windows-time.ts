@@ -8,7 +8,9 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time'
 $service = Get-Service W32Time
-$managed = (Test-Path 'HKLM:\SOFTWARE\Policies\Microsoft\W32Time') -or (Get-CimInstance Win32_ComputerSystem).PartOfDomain
+$domain = (Get-CimInstance Win32_ComputerSystem).PartOfDomain
+if ($null -eq $domain) { throw 'Cannot detect domain membership.' }
+$managed = (Test-Path 'HKLM:\SOFTWARE\Policies\Microsoft\W32Time') -or $domain
 $config = Get-ItemProperty "$root\Config"
 $params = Get-ItemProperty "$root\Parameters"
 $client = Get-ItemProperty "$root\TimeProviders\NtpClient"
@@ -22,6 +24,8 @@ if ($service.Status -eq 'Running') {
   running = $service.Status -eq 'Running'
   automatic = $service.StartType -eq 'Automatic'
   managed = [bool]$managed
+  pendingRepair = $null -ne (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\CrewTimer\StandaloneTimeBackup' -Name PendingRepair -ErrorAction SilentlyContinue)
+  otherConfigured = $null -ne $other -and $other.StartType -ne 'Disabled'
   timeSync = $other.Status -eq 'Running'
   type = $params.Type
   peers = $params.NtpServer
@@ -38,6 +42,8 @@ type TimeConfig = {
   automatic: boolean;
   managed: boolean;
   timeSync: boolean;
+  pendingRepair?: boolean;
+  otherConfigured?: boolean;
   type: string;
   peers: string;
   enabled: boolean;
@@ -46,6 +52,23 @@ type TimeConfig = {
   phase: number;
   status: string;
 };
+
+function configurationIssues(c: TimeConfig) {
+  const issues: string[] = [];
+  if (!c.automatic) issues.push('automatic startup is off');
+  if (!c.enabled || c.type?.toUpperCase() !== 'NTP')
+    issues.push('standalone NTP client is disabled or misconfigured');
+  const peers = (c.peers || '').trim().split(/\s+/).filter(Boolean);
+  if (!peers.length) issues.push('no NTP server configured');
+  else if (peers.some((p) => !/,0x0*8$/i.test(p)))
+    issues.push(
+      'check peer flags (recommended 0x8 for adaptive client polling)',
+    );
+  if (c.min !== 6 || c.max !== 8)
+    issues.push('recommended poll range is 64–256 s');
+  if (c.phase !== 1) issues.push('recommended phase threshold is 1 s');
+  return issues;
+}
 
 export function assessTime(c: TimeConfig): string {
   const issues: string[] = [];
@@ -59,18 +82,7 @@ export function assessTime(c: TimeConfig): string {
     return 'Warning: Windows Time is stopped. Verify the PC clock source.';
   }
   if (!c.managed) {
-    if (!c.automatic) issues.push('automatic startup is off');
-    if (!c.enabled || c.type?.toUpperCase() !== 'NTP')
-      issues.push('standalone NTP client is disabled or misconfigured');
-    const peers = (c.peers || '').trim().split(/\s+/).filter(Boolean);
-    if (!peers.length) issues.push('no NTP server configured');
-    else if (peers.some((p) => !/,0x0*8$/i.test(p)))
-      issues.push(
-        'check peer flags (recommended 0x8 for adaptive client polling)',
-      );
-    if (c.min !== 6 || c.max !== 8)
-      issues.push('recommended poll range is 64–256 s');
-    if (c.phase !== 1) issues.push('recommended phase threshold is 1 s');
+    issues.push(...configurationIssues(c));
     info.push(
       `Poll limits ${2 ** c.min}–${2 ** c.max} s, phase threshold ${c.phase} s`,
     );
@@ -104,30 +116,66 @@ export function assessTime(c: TimeConfig): string {
   return label + [...issues, ...info].join(' · ');
 }
 
-export function checkWindowsTime(report: (message: string) => void) {
-  if (process.platform !== 'win32') return;
-  const executable = path.win32.join(
-    process.env.SystemRoot || 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe',
-  );
-  execFile(
-    executable,
-    ['-NoProfile', '-NonInteractive', '-Command', probe],
-    { windowsHide: true, timeout: 15000, encoding: 'utf8', maxBuffer: 65536 },
-    (err, stdout) => {
-      let message =
-        'Warning: Windows time check unavailable. Verify the PC clock source.';
-      if (!err) {
-        try {
-          message = assessTime(JSON.parse(stdout.trim()));
-        } catch {
-          /* A blocked or incomplete probe must not interrupt capture. */
+export type TimeCheck = { message: string; canFix: boolean };
+
+export function assessRepair(c: TimeConfig): TimeCheck {
+  const message = assessTime(c);
+  if (!message.startsWith('Warning')) return { message, canFix: false };
+  const mismatch = !c.running || configurationIssues(c).length > 0;
+  let advice = '';
+  if (c.managed)
+    advice = 'Ask your administrator to check time synchronization.';
+  else if (c.timeSync || c.otherConfigured)
+    advice = 'Check Time-Sync before changing Windows Time.';
+  else if (!mismatch)
+    advice =
+      'Check network access to the time server and retry the time check.';
+  else if (c.pendingRepair)
+    advice =
+      'A previous repair was interrupted. Run scripts/WindowsTime.ps1 -Restore as administrator before reapplying.';
+  return {
+    message: advice ? `${message} · ${advice}` : message,
+    canFix: !advice,
+  };
+}
+
+export const powershell = path.win32.join(
+  process.env.SystemRoot || 'C:\\Windows',
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+  'powershell.exe',
+);
+
+export function checkWindowsTime(): Promise<TimeCheck> {
+  return new Promise((resolve) => {
+    execFile(
+      powershell,
+      ['-NoProfile', '-NonInteractive', '-Command', probe],
+      { windowsHide: true, timeout: 15000, encoding: 'utf8', maxBuffer: 65536 },
+      (err, stdout) => {
+        if (!err) {
+          try {
+            const config = JSON.parse(stdout.trim());
+            if (
+              typeof config.managed === 'boolean' &&
+              typeof config.running === 'boolean' &&
+              typeof config.pendingRepair === 'boolean' &&
+              typeof config.otherConfigured === 'boolean'
+            ) {
+              resolve(assessRepair(config));
+              return;
+            }
+          } catch {
+            /* A blocked probe must not interrupt capture. */
+          }
         }
-      }
-      report(message);
-    },
-  );
+        resolve({
+          message:
+            'Warning: Windows time check unavailable. Verify the PC clock source.',
+          canFix: false,
+        });
+      },
+    );
+  });
 }

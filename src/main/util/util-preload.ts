@@ -139,6 +139,8 @@ contextBridge.exposeInMainWorld('Util', {
   openFileExplorer,
   openLogFolder,
   multicastSend,
+  windowsTime: (action: 'check' | 'apply') =>
+    ipcRenderer.invoke('windows-time', action),
   getDiskUsage,
   deleteFile,
   getDocumentsFolder,

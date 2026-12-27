@@ -15,6 +15,7 @@ const configuration: webpack.Configuration = {
 
   module: {
     rules: [
+      { test: /WindowsTime\.ps1$/, type: 'asset/source' },
       {
         test: /\.[jt]sx?$/,
         exclude: /node_modules/,
